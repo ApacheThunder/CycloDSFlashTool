@@ -4,7 +4,7 @@ Test Program for reading from CycloDS iEvolution flashrom.
 Research into what is stored on flashrom thus far:
 
 * 0x00 : Value that stores what "mode" the cart is as documented by the original thread that released the code for dumping flash. 02 for TWL rom mode (shows Cooking Coach rom), and 05 if using Mech Assault rom for NTR only mode.
-* 0x01 : Always 0x01. Not known what this is for. Could be a part of the value stored for 0x0
+* 0x01 : Always 0x01. Not known what this is for. Could be a part of the value stored for 0x0.
 
 * 0x2002 - 0x1FFF : Usually 0xFF data but contains random data after initial flash process via the USB dongle this cart came with. After using the mode switch setting in the settings menu, this data is cleared to 0xFF and remains that way even when switching back to DS mode later.
 
@@ -16,7 +16,7 @@ Research into what is stored on flashrom thus far:
 * 0x12000 : 0x1000 block of Mech Assault's blowfish key. (stored outside region where a copy of the rom is)
 * 0x15F000 : Second copy of Mech Assault rom?
 
-* 0x5C000 : First instance of Mech Assault rom
+* 0x5C000 : First instance of Mech Assault rom.
 
 * 0x5D600 : 0x48 block of Mech Assault's blowfish key. (stored inside region where first copy of rom is. Not found in any dedicated section of flash unlike the 0x1000 block)
 
@@ -26,9 +26,9 @@ Research into what is stored on flashrom thus far:
 
 * 0x15F000 : Second instance of Mech Assault Rom.
 
-* 0x160600 : Second copy of Mech Assault's 0x48 blowfisk key block. (stored inside the second rom instance in the same way as the first instance)
-* 0x161800 : Second copy of first 0x800 bytes of 0x1000 blowfish key block for Mech Assault. Stored in similar manner to the first instance of the Mech Assault rom
+* 0x160600 : Second copy of Mech Assault's 0x48 blowfish key block. (stored inside the second rom instance in the same way as the first instance)
+* 0x161800 : Second copy of first 0x800 bytes of 0x1000 blowfish key block for Mech Assault. Stored in similar manner to the first instance of the Mech Assault rom.
 
 * 0x16B000 : Stored copy of Cooking Coach rom. Note that unlike the Mech Assault rom, this one is only stored once.
 
-* 0x177000 : Banner for Cooking Coach Rom (0x23C0 in size as expected)
+* 0x177000 : Banner for Cooking Coach Rom (0x23C0 in size as expected).
