@@ -19,7 +19,7 @@ include $(DEVKITARM)/ds_rules
 #---------------------------------------------------------------------------------
 # main targets
 #---------------------------------------------------------------------------------
-all: checkarm7 checkarm9 $(TARGET).nds $(TARGET)_alt.nds
+all: checkarm7 checkarm9 $(TARGET).nds $(TARGET).dsi
 
 #---------------------------------------------------------------------------------
 checkarm7:
@@ -32,15 +32,15 @@ checkarm9:
 #---------------------------------------------------------------------------------
 $(TARGET).nds	: $(NITRO_FILES) arm7/$(TARGET).elf arm9/$(TARGET).elf
 	ndstool	-c $(TARGET).nds -7 arm7/$(TARGET).elf -9 arm9/$(TARGET).elf \
-	-g CYFL 01 "CYCLOTEST" -z 80040000 -u 00030004 -a 00000138 -p 0001 \
-	-t banner.bin \
-	$(_ADDFILES)
-
-$(TARGET)_alt.nds	: $(NITRO_FILES) arm7/$(TARGET).elf arm9/$(TARGET).elf
-	ndstool	-c $(TARGET)_alt.nds -7 arm7/$(TARGET).elf -9 arm9/$(TARGET).elf \
 	-h 0x200 -t banner.bin \
 	$(_ADDFILES)
 
+$(TARGET).dsi	: $(NITRO_FILES) arm7/$(TARGET).elf arm9/$(TARGET).elf
+	ndstool	-c $(TARGET).dsi -7 arm7/$(TARGET).elf -9 arm9/$(TARGET).elf \
+	-g CYFE 01 "CYCLOTOOL" -z 80040000 -u 00030004 -a 00000138 -p 0001 \
+	-t banner.bin \
+	$(_ADDFILES)
+	
 #---------------------------------------------------------------------------------
 arm7/$(TARGET).elf:
 	$(MAKE) -C arm7
@@ -53,4 +53,4 @@ arm9/$(TARGET).elf:
 clean:
 	$(MAKE) -C arm9 clean
 	$(MAKE) -C arm7 clean
-	rm -f $(TARGET).nds $(TARGET)_alt.nds $(TARGET).arm7 $(TARGET).arm9
+	rm -f $(TARGET).nds $(TARGET).dsi $(TARGET).arm7 $(TARGET).arm9

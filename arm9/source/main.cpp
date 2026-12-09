@@ -2,7 +2,7 @@
 #include <fat.h>
 #include <string.h>
 #include <stdio.h>
-#include <unistd.h>
+#include <dirent.h>
 
 #include "nds/arm9/console.h"
 
@@ -11,6 +11,9 @@
 #include "ievo/ievo.h"
 #include "common/dldi_tools.h"
 #include "common/dldi_binaries.h"
+#include "common/read_card.h"
+
+#define TWL_HEADER 0x02FFE000
 
 static PrintConsole topConsole;
 static PrintConsole bottomConsole;
@@ -18,6 +21,11 @@ static PrintConsole bottomConsole;
 static int bg;
 static int bgSub;
 
+DTCM_DATA bool didCardInit = false;
+DTCM_DATA bool dsiSDAvailable = false;
+DTCM_DATA bool iEVOSDAvailable = false;
+
+DTCM_DATA int checkValue = -1;
 DTCM_DATA u8 readBuffer[1024 * sizeof(u8)];
 DTCM_DATA u32 i, j;
 
@@ -47,6 +55,12 @@ void CustomConsoleInit() {
 	consoleSetWindow(&bottomConsole, 1, 0, 31, 28);
 }
 
+void DoTopScreenPrint(const char* text) {
+	consoleSelect(&topConsole);
+	printf(text);
+	consoleSelect(&bottomConsole);
+}
+
 
 ITCM_CODE void dopause(const char* text, bool doExit) {
 	while(1) {
@@ -64,36 +78,42 @@ ITCM_CODE void dopause(const char* text, bool doExit) {
 }
 
 
+ITCM_CODE void DoCardInit() {
+	// Dumping now works even without card init but that may not be the case if it was inserted later or if launched via Unlaunch.
+	disableSlot1();
+	for(int i = 0; i < 25; i++)swiWaitForVBlank();
+		
+	enableSlot1();
+	for(int i = 0; i < 15; i++)swiWaitForVBlank();
+		
+	cardInit((sNDSHeaderExt*)TWL_HEADER);
+}
+
+
 ITCM_CODE int DoDump(bool dsiSDAvailable) {
-	printf("Doing Flash Init. Please wait...\n");
+	printf("\nDoing Flash Init.\nPlease wait...\n");
 		
 	FlashEnable();
 	
 	consoleClear();
 	
-	printf("Opening output file...\n");
-    	
-	if (dsiSDAvailable) {
-		if (access("sd:/", F_OK) == 0)chdir("sd:/");
-	} else {
-		if (access("fat:/", F_OK) == 0)chdir("fat:/");
-	}
+	printf("\nOpening output file...\n");
 	
 	FILE* fp = fopen("output.bin", "wb");
 	
 	if(fp == NULL){
-		dopause("Could not open output.bin!\n", true);
+		dopause("\nCould not open output.bin!\n", true);
 		return 0;
 	}
 	
 	consoleClear();
 	
-	printf("Dumping. Please wait...\n");
+	printf("\nDumping. Please wait...\n");
 	
 	for (i = 0; i < 8; i++) {
 		consoleClear();
-		printf("Dumping. Please wait...\n\n");
-		printf("Dumping MB %d of 8: ", (int) i + 1);
+		printf("\nDumping. Please wait...\n\n");
+		printf("\nDumping MB %d of 8: ", (int) i + 1);
 		
 		for(j = i * 1024; j < 1024 + i * 1024; j++){
 			readar(readBuffer, j * 1024, 1024);
@@ -101,15 +121,74 @@ ITCM_CODE int DoDump(bool dsiSDAvailable) {
 			
 			if(j % 256 == 0)printf("#");
 		}
-		
-		printf(" done...\n");
 	}
 	
 	fclose(fp);
 	
 	consoleClear();
 	
-	dopause("Done! Press any button to exit.", false);
+	dopause("\nDone!\nPress any button to exit...", false);
+	return 0;
+}
+
+
+int MainMenu() {
+	checkValue = -1;
+	if (dsiSDAvailable) { 
+		sysSetCardOwner (BUS_OWNER_ARM9);
+		consoleClear();
+		if (REG_SCFG_MC == 0x10 || REG_SCFG_MC == 0x11) {
+			if (REG_SCFG_MC == 0x11) {
+				printf("\nNo cart detected.\n\nPlease insert iEvo cart now...\n");
+				while(REG_SCFG_MC == 0x11)swiWaitForVBlank();
+			} else if (REG_SCFG_MC == 0x10) {
+				printf("\nDoing Card Init Please Wait...\n");
+			}
+			for (i = 0; i < 20; i++)swiWaitForVBlank();
+			DoCardInit();
+			consoleClear();
+			didCardInit = true;
+		}
+	} else {
+		didCardInit = true;
+	}
+	
+	consoleClear();	
+	printf("\nPress [A] dump iEvo flashrom\n");
+	if (dsiSDAvailable && !didCardInit)printf("\nPress [X] to do card init\n");
+	if (!dsiSDAvailable)printf("\n");
+	printf("\n\n\n\nPress [B] to exit\n");
+	while(checkValue == -1) {
+		swiWaitForVBlank();
+		scanKeys();
+		switch (keysDown()) {
+			case KEY_B:			{ checkValue = 0; } break;
+			case KEY_A: 		{ checkValue = 1; } break;
+			case KEY_X: 		{ 
+				if (!didCardInit) {
+					didCardInit = true;
+					consoleClear();
+					printf("\nDoing Card Init Please Wait...\n");
+					DoCardInit();
+					consoleClear();
+					printf("\nPress [A] dump iEvo flashrom\n");
+					printf("\n\n\n\n\nPress [B] to exit\n");
+				}
+			} break;
+			/*case KEY_Y: 		{ checkValue = 2; } break;
+			case KEY_L: 		{ checkValue = 3; } break;
+			case KEY_LEFT: 		{ checkValue = 4; } break;
+			case KEY_RIGHT:		{ checkValue = 5; } break;
+			case KEY_START:		{ checkValue = 6; } break;
+			case KEY_SELECT:	{ checkValue = 7; } break;*/
+		}
+	}
+	return checkValue;
+}
+
+int DoShutDown() {
+	fifoSendValue32(FIFO_USER_03, 1);
+	systemShutDown();
 	return 0;
 }
 
@@ -118,37 +197,45 @@ int main(int argc, char *argv[]) {
     CustomConsoleInit();
     
 	defaultExceptionHandler();
-	
-	consoleSelect(&topConsole);
-	
-	printf("\n\n\n\n\n\n\n\n\n\n\n      CycloDS Flash Tool");
-	
-	consoleSelect(&bottomConsole);
-    
-	printf("Doing FAT Init. Please wait...\n");
 		
-	bool dsiSDAvailable = fatMountSimple("sd", get_io_dsisd());
+	DoTopScreenPrint("\n\n\n\n\n\n\n\n\n\n\n    CycloDS iEvo Flash Tool");
 	
-	bool iEVOSDAvailable = false;
+	printf("\nDoing FAT Init. Please wait...\n");
+		
+	if (isDSiMode())dsiSDAvailable = fatMountSimple("sd", get_io_dsisd());
+	
 	
 	if (!dsiSDAvailable) {
-		cycloievo_dldi[0] = 0xED;	
+		cycloievo_dldi[0] = 0xED;
 		dldiLoadFromBin(cycloievo_dldi);
 		
 		iEVOSDAvailable = fatMountSimple("fat", dldiGet());
 	}
-	
+		
 	consoleClear();
 	
     if (!iEVOSDAvailable && !dsiSDAvailable) {
 		dopause("\n\n\n\n\n\n\n\n\n\n\n       FAT INIT FAILED!", true);
-        return 0;
-    } else {
-		return DoDump(dsiSDAvailable);
+        DoShutDown();
+    }
+	
+	if (dsiSDAvailable) { 
+		if(access("sd:/cycloFiles", F_OK) != 0)mkdir("sd:/cycloFiles", 0777); 
+		if (access("sd:/cycloFiles", F_OK) == 0)chdir("sd:/cycloFiles");
+	} else {
+		if(access("fat:/cycloFiles", F_OK) != 0)mkdir("fat:/cycloFiles", 0777);
+		if (access("fat:/cycloFiles", F_OK) == 0)chdir("fat:/cycloFiles");
 	}
-    
-	systemShutDown();
+		
+	switch (MainMenu()) {
+		default: { return DoShutDown(); }break;
+		case 1:	{ 
+			return DoDump(dsiSDAvailable);
+		} break;
+	}
+	
+	
 
-    return 0;
+    return DoShutDown();
 }
 
