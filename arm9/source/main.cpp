@@ -24,11 +24,24 @@ static int bgSub;
 DTCM_DATA bool didCardInit = false;
 DTCM_DATA bool dsiSDAvailable = false;
 DTCM_DATA bool iEVOSDAvailable = false;
+DTCM_DATA bool TopSelected = false;
+DTCM_DATA bool UpdateProgressText = false;
+DTCM_DATA bool ProgressTextLast = false;
+DTCM_DATA bool ProgressTextOnly = false;
+
+DTCM_DATA unsigned int ProgressTracker = 0;
+
+DTCM_DATA const char* textBuffer = "X------------------------------X\nX------------------------------X";
+DTCM_DATA const char* textProgressBuffer = "X-----------------------------X\nX------------------------------X";
+
 
 DTCM_DATA int checkValue = -1;
 DTCM_DATA u8 readBuffer[1024 * sizeof(u8)];
 // DTCM_DATA u8 bannerBuffer[0x3000];
 DTCM_DATA u32 i, j;
+
+
+
 
 void CustomConsoleInit() {
 	videoSetMode(MODE_0_2D);
@@ -96,6 +109,85 @@ ITCM_CODE void DoCardInit() {
 	cardInit((sNDSHeaderExt*)TWL_HEADER);
 }
 
+
+ITCM_CODE int DoRestore() {
+	printf("\nDoing Flash Init.\nPlease wait...\n");
+		
+	FlashEnable();
+	
+	consoleClear();
+	
+	printf("\nOpening ievodump file...\n");
+	
+	FILE* fp = fopen("ievodump.bin", "rb");
+	
+	if (fp == NULL) {
+		consoleClear();
+		dopause("\nCould not open ievodump.bin!\n", true);
+		return 0;
+	}
+	
+	fseek(fp, 0, SEEK_END);
+    auto fileLength = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+	
+	if ((u64)fileLength != 0x800000) {
+		dopause("\nievodump.bin file size mismatch!\n", true);
+		return 0;
+	}
+	
+	u32 currentOffset = 0; // Nearest 64K aligned offset (0x10000)
+	u32 bufferOffset = 0;
+	
+	ProgressTracker = currentOffset;
+	textProgressBuffer = "\nErasing address: ";
+	textBuffer = "\nPlease wait...\n\n";
+	ProgressTextLast = true;
+	ProgressTextOnly = false;
+	UpdateProgressText = true;
+	while(UpdateProgressText)swiWaitForVBlank();
+	
+	writeopen();
+	for (currentOffset = 0; currentOffset < 0x80; currentOffset++) {
+		// consoleClear();
+		// printf("\nErasing address: %08x", ((unsigned int)currentOffset * 0x10000));
+		// printf("\nPlease wait...\n\n");
+		flasherase(currentOffset * 0x10000); // Erases a 0x10000 sized area. Must be aligned to a valid address that is a multiple of 0x10000.
+		if (!UpdateProgressText) {
+			ProgressTracker = (unsigned int)(currentOffset * 0x10000);
+			UpdateProgressText = true;
+		}
+	}
+	
+	while(UpdateProgressText)swiWaitForVBlank();
+	
+	textProgressBuffer = "\nWriting address: ";
+	ProgressTracker = 0;
+	UpdateProgressText = true;
+	while(UpdateProgressText)swiWaitForVBlank();
+	
+	for (currentOffset = 0; currentOffset < 0x800000; currentOffset += 0x400) {
+		// consoleClear();
+		// printf("\nWriting address: %08x", (unsigned int)currentOffset);
+		// printf("\nPlease wait...\n\n");
+		fread(readBuffer, 1, 0x400, fp);
+		writear(readBuffer, currentOffset, 0x400);
+		bufferOffset += 0x400;
+		if (!UpdateProgressText) {
+			ProgressTracker = (unsigned int)currentOffset;
+			UpdateProgressText = true;
+		}
+	}
+	writeclose();
+	fclose(fp);
+	
+	consoleClear();
+	
+	dopause("\nDone!\nPress any button to exit...", false);
+	return DoShutDown();
+}
+
+
 ITCM_CODE int DoBannerWrite() {
 	printf("\nDoing Flash Init.\nPlease wait...\n");
 		
@@ -112,26 +204,53 @@ ITCM_CODE int DoBannerWrite() {
 		dopause("\nCould not open banner.bin!\n", true);
 		return 0;
 	}
+	
+	fseek(fp, 0, SEEK_END);
+    auto fileLength = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+	
+	if ((u64)fileLength != 0x10000) {
+		dopause("\nbanner.bin file size mismatch!\n", true);
+		return 0;
+	}
 		
-	// u32 currentOffset = 0x177000;
-	u32 currentOffset = 0x170000;
+	// u32 currentOffset = 0x177000; // Intended Banner Offset.
+	u32 currentOffset = 0x170000; // Nearest 64K aligned offset (0x10000)
 	u32 startOffset = currentOffset;
-	// u32 endOffset = 0x17A000;
-	u32 endOffset = 0x180000;
+	// u32 endOffset = 0x17A000; // end of intended banner region write (0x23C0 for TWL banner size + extra to account for original loop setup to write in 0x400 increments)
+	u32 endOffset = 0x180000; // end of 64K page for this region
 	u32 bufferOffset = 0;
+	
+	textProgressBuffer = "\nWriting address: ";
+	textBuffer = "\nPlease wait...\n\n";
+	ProgressTracker = currentOffset;
+	ProgressTextLast = true;
+	ProgressTextOnly = false;
+	UpdateProgressText = true;
+	while(UpdateProgressText)swiWaitForVBlank();
+	
 	writeopen();
+	
 	flasherase(currentOffset); // Erases a 0x10000 sized area. Must be aligned to a valid address that is a multiple of 0x10000.
+	
 	for (currentOffset = startOffset; currentOffset < endOffset; currentOffset += 0x400) {
-		consoleClear();
-		printf("\nWriting address: %08x", (unsigned int)currentOffset);
-		printf("\nPlease wait...\n\n");
+		// consoleClear();
+		// printf("\nWriting address: %08x", (unsigned int)currentOffset);
+		// printf("\nPlease wait...\n\n");
 		fread(readBuffer, 1, 0x400, fp);
 		writear(readBuffer, currentOffset, 0x400);
 		bufferOffset += 0x400;
+		if (!UpdateProgressText) {
+			ProgressTracker = (unsigned int)currentOffset;
+			UpdateProgressText = true;
+		}
 	}
 	writeclose();
 	fclose(fp);
 	
+	while(UpdateProgressText)swiWaitForVBlank();
+	
+	ProgressTextLast = false;
 	consoleClear();
 	
 	dopause("\nDone!\nPress any button to exit...", false);
@@ -204,6 +323,7 @@ int MainMenu() {
 	consoleClear();	
 	printf("\nPress [A] dump iEvo flashrom\n");
 	printf("\nPress [Y] write custom banner\n");
+	printf("\nPress [SELECT] to do restore\n");
 	if (dsiSDAvailable && !didCardInit)printf("\nPress [X] to do card init\n");
 	if (!dsiSDAvailable)printf("\n");
 	printf("\n\n\n\nPress [B] to exit\n");
@@ -214,6 +334,7 @@ int MainMenu() {
 			case KEY_B:			{ checkValue = 0; } break;
 			case KEY_A: 		{ checkValue = 1; } break;
 			case KEY_Y: 		{ checkValue = 2; } break;
+			case KEY_SELECT:	{ checkValue = 3; } break;
 			case KEY_X: 		{ 
 									if (!didCardInit) {
 										didCardInit = true;
@@ -223,18 +344,36 @@ int MainMenu() {
 										consoleClear();
 										printf("\nPress [A] dump iEvo flashrom\n");
 										printf("\nPress [Y] write custom banner\n");
+										printf("\nPress [SELECT] to do restore\n");
 										printf("\n\n\n\n\nPress [B] to exit\n");
 									}
 								} break;
-			/*case KEY_L: 		{ checkValue = 3; } break;
-			case KEY_LEFT: 		{ checkValue = 4; } break;
-			case KEY_RIGHT:		{ checkValue = 5; } break;
-			case KEY_START:		{ checkValue = 6; } break;
-			case KEY_SELECT:	{ checkValue = 7; } break;*/
+			/*case KEY_L: 		{ checkValue = 4; } break;
+			case KEY_LEFT: 		{ checkValue = 5; } break;
+			case KEY_RIGHT:		{ checkValue = 6; } break;
+			case KEY_START:		{ checkValue = 7; } break;*/
 		}
 	}
 	return checkValue;
 }
+
+void vblankHandler (void) {
+	if (UpdateProgressText) {
+		if (TopSelected) {
+			consoleSelect(&bottomConsole);
+			TopSelected = false;
+		}
+		consoleClear();
+		if (!ProgressTextLast)printf(textBuffer);
+		if (!ProgressTextOnly) {
+			printf(textProgressBuffer);
+			iprintf("%08x \n", ProgressTracker);
+		}
+		if (ProgressTextLast)printf(textBuffer);
+		UpdateProgressText = false;
+	}
+}
+
 
 
 int main(int argc, char *argv[]) {
@@ -264,6 +403,8 @@ int main(int argc, char *argv[]) {
         DoShutDown();
     }
 	
+	irqSet(IRQ_VBLANK, vblankHandler);
+	
 	if (dsiSDAvailable) { 
 		if(access("sd:/cycloFiles", F_OK) != 0)mkdir("sd:/cycloFiles", 0777); 
 		if (access("sd:/cycloFiles", F_OK) == 0)chdir("sd:/cycloFiles");
@@ -279,6 +420,9 @@ int main(int argc, char *argv[]) {
 		} break;
 		case 2:	{ 
 			return DoBannerWrite();
+		} break;
+		case 3:	{ 
+			return DoRestore();
 		} break;
 	}
 	

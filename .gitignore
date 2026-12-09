@@ -42,6 +42,7 @@ desktop.ini
 *.cmd
 *.app
 *.nds
+*.dsi
 *.tmd
 *.zip
 *.arm7
