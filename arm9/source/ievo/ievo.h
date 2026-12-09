@@ -17,6 +17,7 @@ void writeclose();
 
 u8 readbyte(u32 addr);
 void readar(u8* dest, uint src, uint size);
+void writear(u8* src, uint destoffset, uint size);
 
 #ifdef __cplusplus
 }

@@ -27,6 +27,7 @@ DTCM_DATA bool iEVOSDAvailable = false;
 
 DTCM_DATA int checkValue = -1;
 DTCM_DATA u8 readBuffer[1024 * sizeof(u8)];
+// DTCM_DATA u8 bannerBuffer[0x3000];
 DTCM_DATA u32 i, j;
 
 void CustomConsoleInit() {
@@ -61,6 +62,12 @@ void DoTopScreenPrint(const char* text) {
 	consoleSelect(&bottomConsole);
 }
 
+int DoShutDown() {
+	// fifoSendValue32(FIFO_USER_03, 1);
+	systemShutDown();
+	return 0;
+}
+
 
 ITCM_CODE void dopause(const char* text, bool doExit) {
 	while(1) {
@@ -74,7 +81,7 @@ ITCM_CODE void dopause(const char* text, bool doExit) {
 		if(keysDown())break;
 		swiWaitForVBlank();
 	}
-	if (doExit)systemShutDown();
+	if (doExit)DoShutDown();
 }
 
 
@@ -89,8 +96,50 @@ ITCM_CODE void DoCardInit() {
 	cardInit((sNDSHeaderExt*)TWL_HEADER);
 }
 
+ITCM_CODE int DoBannerWrite() {
+	printf("\nDoing Flash Init.\nPlease wait...\n");
+		
+	FlashEnable();
+	
+	consoleClear();
+	
+	printf("\nOpening banner file...\n");
+	
+	FILE* fp = fopen("banner.bin", "rb");
+	
+	if (fp == NULL){
+		consoleClear();
+		dopause("\nCould not open banner.bin!\n", true);
+		return 0;
+	}
+		
+	// u32 currentOffset = 0x177000;
+	u32 currentOffset = 0x170000;
+	u32 startOffset = currentOffset;
+	// u32 endOffset = 0x17A000;
+	u32 endOffset = 0x180000;
+	u32 bufferOffset = 0;
+	writeopen();
+	flasherase(currentOffset); // Erases a 0x10000 sized area. Must be aligned to a valid address that is a multiple of 0x10000.
+	for (currentOffset = startOffset; currentOffset < endOffset; currentOffset += 0x400) {
+		consoleClear();
+		printf("\nWriting address: %08x", (unsigned int)currentOffset);
+		printf("\nPlease wait...\n\n");
+		fread(readBuffer, 1, 0x400, fp);
+		writear(readBuffer, currentOffset, 0x400);
+		bufferOffset += 0x400;
+	}
+	writeclose();
+	fclose(fp);
+	
+	consoleClear();
+	
+	dopause("\nDone!\nPress any button to exit...", false);
+	return DoShutDown();
+}
 
-ITCM_CODE int DoDump(bool dsiSDAvailable) {
+
+ITCM_CODE int DoDump() {
 	printf("\nDoing Flash Init.\nPlease wait...\n");
 		
 	FlashEnable();
@@ -99,10 +148,10 @@ ITCM_CODE int DoDump(bool dsiSDAvailable) {
 	
 	printf("\nOpening output file...\n");
 	
-	FILE* fp = fopen("output.bin", "wb");
+	FILE* fp = fopen("ievodump.bin", "wb");
 	
 	if(fp == NULL){
-		dopause("\nCould not open output.bin!\n", true);
+		dopause("\nCould not open ievodump.bin!\n", true);
 		return 0;
 	}
 	
@@ -115,11 +164,10 @@ ITCM_CODE int DoDump(bool dsiSDAvailable) {
 		printf("\nDumping. Please wait...\n\n");
 		printf("\nDumping MB %d of 8: ", (int) i + 1);
 		
-		for(j = i * 1024; j < 1024 + i * 1024; j++){
-			readar(readBuffer, j * 1024, 1024);
-			fwrite(readBuffer, 1024, 1, fp);
-			
-			if(j % 256 == 0)printf("#");
+		for (j = i * 0x400; j < 0x400 + i * 0x400; j++) {
+			readar(readBuffer, j * 0x400, 0x400);
+			fwrite(readBuffer, 0x400, 1, fp);
+			if (j % 0x100 == 0)printf("#");
 		}
 	}
 	
@@ -127,8 +175,8 @@ ITCM_CODE int DoDump(bool dsiSDAvailable) {
 	
 	consoleClear();
 	
-	dopause("\nDone!\nPress any button to exit...", false);
-	return 0;
+	dopause("\nDone!\n\nPress any button to exit...", false);
+	return DoShutDown();
 }
 
 
@@ -155,6 +203,7 @@ int MainMenu() {
 	
 	consoleClear();	
 	printf("\nPress [A] dump iEvo flashrom\n");
+	printf("\nPress [Y] write custom banner\n");
 	if (dsiSDAvailable && !didCardInit)printf("\nPress [X] to do card init\n");
 	if (!dsiSDAvailable)printf("\n");
 	printf("\n\n\n\nPress [B] to exit\n");
@@ -164,19 +213,20 @@ int MainMenu() {
 		switch (keysDown()) {
 			case KEY_B:			{ checkValue = 0; } break;
 			case KEY_A: 		{ checkValue = 1; } break;
+			case KEY_Y: 		{ checkValue = 2; } break;
 			case KEY_X: 		{ 
-				if (!didCardInit) {
-					didCardInit = true;
-					consoleClear();
-					printf("\nDoing Card Init Please Wait...\n");
-					DoCardInit();
-					consoleClear();
-					printf("\nPress [A] dump iEvo flashrom\n");
-					printf("\n\n\n\n\nPress [B] to exit\n");
-				}
-			} break;
-			/*case KEY_Y: 		{ checkValue = 2; } break;
-			case KEY_L: 		{ checkValue = 3; } break;
+									if (!didCardInit) {
+										didCardInit = true;
+										consoleClear();
+										printf("\nDoing Card Init Please Wait...\n");
+										DoCardInit();
+										consoleClear();
+										printf("\nPress [A] dump iEvo flashrom\n");
+										printf("\nPress [Y] write custom banner\n");
+										printf("\n\n\n\n\nPress [B] to exit\n");
+									}
+								} break;
+			/*case KEY_L: 		{ checkValue = 3; } break;
 			case KEY_LEFT: 		{ checkValue = 4; } break;
 			case KEY_RIGHT:		{ checkValue = 5; } break;
 			case KEY_START:		{ checkValue = 6; } break;
@@ -186,11 +236,6 @@ int MainMenu() {
 	return checkValue;
 }
 
-int DoShutDown() {
-	fifoSendValue32(FIFO_USER_03, 1);
-	systemShutDown();
-	return 0;
-}
 
 int main(int argc, char *argv[]) {
 	
@@ -230,12 +275,13 @@ int main(int argc, char *argv[]) {
 	switch (MainMenu()) {
 		default: { return DoShutDown(); }break;
 		case 1:	{ 
-			return DoDump(dsiSDAvailable);
+			return DoDump();
+		} break;
+		case 2:	{ 
+			return DoBannerWrite();
 		} break;
 	}
 	
-	
-
     return DoShutDown();
 }
 

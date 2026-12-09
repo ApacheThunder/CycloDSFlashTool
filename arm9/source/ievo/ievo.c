@@ -119,7 +119,7 @@ ITCM_CODE void flashwrite(u8 Byte, u32 addr) {
 	exeflashcmd(addr,Byte,0,1,1,1);
 	waitforflash();
 }
- 
+
 ITCM_CODE void writeclose() {
 	exeflashcmd(0x0,0x90,0,1,1,1);
 	exeflashcmd(0x0,0x90,0,1,0,1);
@@ -141,6 +141,15 @@ ITCM_CODE void readar(u8* dest, uint src, uint size) {
 	uint i = 0;
 	while(i < size) {
 		dest[i] = readbyte(src + i);
+		i++;
+	}
+}
+
+
+ITCM_CODE void writear(u8* src, uint destoffset, uint size) {
+	uint i = 0;
+	while(i < size) {
+		flashwrite(src[i], destoffset + i);
 		i++;
 	}
 }
