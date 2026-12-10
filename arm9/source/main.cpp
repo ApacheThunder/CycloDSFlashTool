@@ -136,7 +136,7 @@ ITCM_CODE int DoRestore() {
 		return 0;
 	}
 	
-	u32 currentOffset = 0; // Nearest 64K aligned offset (0x10000)
+	u32 currentOffset = 0;
 	u32 bufferOffset = 0;
 	
 	ProgressTracker = currentOffset;
@@ -148,13 +148,11 @@ ITCM_CODE int DoRestore() {
 	while(UpdateProgressText)swiWaitForVBlank();
 	
 	writeopen();
-	for (currentOffset = 0; currentOffset < 0x80; currentOffset++) {
-		// consoleClear();
-		// printf("\nErasing address: %08x", ((unsigned int)currentOffset * 0x10000));
-		// printf("\nPlease wait...\n\n");
-		flasherase(currentOffset * 0x10000); // Erases a 0x10000 sized area. Must be aligned to a valid address that is a multiple of 0x10000.
+	
+	for (currentOffset = 0; currentOffset < 0x800000; currentOffset += 0x10000) {
+		flasherase(currentOffset); // Erases a 0x10000 sized area. Must be aligned to a valid address that is a multiple of 0x10000.
 		if (!UpdateProgressText) {
-			ProgressTracker = (unsigned int)(currentOffset * 0x10000);
+			ProgressTracker = (unsigned int)currentOffset;
 			UpdateProgressText = true;
 		}
 	}
@@ -167,9 +165,6 @@ ITCM_CODE int DoRestore() {
 	while(UpdateProgressText)swiWaitForVBlank();
 	
 	for (currentOffset = 0; currentOffset < 0x800000; currentOffset += 0x400) {
-		// consoleClear();
-		// printf("\nWriting address: %08x", (unsigned int)currentOffset);
-		// printf("\nPlease wait...\n\n");
 		fread(readBuffer, 1, 0x400, fp);
 		writear(readBuffer, currentOffset, 0x400);
 		bufferOffset += 0x400;
@@ -178,11 +173,10 @@ ITCM_CODE int DoRestore() {
 			UpdateProgressText = true;
 		}
 	}
+	
 	writeclose();
 	fclose(fp);
-	
-	consoleClear();
-	
+		
 	dopause("\nDone!\nPress any button to exit...", false);
 	return DoShutDown();
 }
@@ -234,9 +228,6 @@ ITCM_CODE int DoBannerWrite() {
 	flasherase(currentOffset); // Erases a 0x10000 sized area. Must be aligned to a valid address that is a multiple of 0x10000.
 	
 	for (currentOffset = startOffset; currentOffset < endOffset; currentOffset += 0x400) {
-		// consoleClear();
-		// printf("\nWriting address: %08x", (unsigned int)currentOffset);
-		// printf("\nPlease wait...\n\n");
 		fread(readBuffer, 1, 0x400, fp);
 		writear(readBuffer, currentOffset, 0x400);
 		bufferOffset += 0x400;
@@ -251,8 +242,65 @@ ITCM_CODE int DoBannerWrite() {
 	while(UpdateProgressText)swiWaitForVBlank();
 	
 	ProgressTextLast = false;
+	
+	FILE* fp_ntr = fopen("banner_ntr.bin", "rb");
+		
+	if (fp_ntr == NULL) {
+		dopause("\nDone!\nPress any button to exit...", false);
+		return DoShutDown();
+	}
+	
+	dopause("\nNTR Banner file Detected!\nPress any button to continue.", false);
+	
+	ProgressTextLast = true;
+	
+	
 	consoleClear();
 	
+	fseek(fp_ntr, 0, SEEK_END);
+    auto fileLength_ntr = ftell(fp_ntr);
+    fseek(fp_ntr, 0, SEEK_SET);
+	
+	if ((u64)fileLength_ntr != 0x10000) {
+		ProgressTextLast = false;
+		dopause("\nbanner_ntr.bin file size mismatch!\n", true);
+		return 0;
+	}
+		
+	currentOffset = 0x60000; // Nearest 64K aligned offset (0x10000)
+	startOffset = currentOffset;
+	endOffset = 0x70000; // end of 64K page for this region
+	bufferOffset = 0;
+	
+	textProgressBuffer = "\nWriting address: ";
+	textBuffer = "\nPlease wait...\n\n";
+	ProgressTracker = currentOffset;
+	ProgressTextLast = true;
+	ProgressTextOnly = false;
+	UpdateProgressText = true;
+	while(UpdateProgressText)swiWaitForVBlank();
+	
+	writeopen();
+	
+	flasherase(currentOffset); // Erases a 0x10000 sized area. Must be aligned to a valid address that is a multiple of 0x10000.
+	
+	for (currentOffset = startOffset; currentOffset < endOffset; currentOffset += 0x400) {
+		fread(readBuffer, 1, 0x400, fp_ntr);
+		writear(readBuffer, currentOffset, 0x400);
+		bufferOffset += 0x400;
+		if (!UpdateProgressText) {
+			ProgressTracker = (unsigned int)currentOffset;
+			UpdateProgressText = true;
+		}
+	}
+	
+	writeclose();
+	fclose(fp);
+	
+	while(UpdateProgressText)swiWaitForVBlank();
+	
+	ProgressTextLast = false;
+		
 	dopause("\nDone!\nPress any button to exit...", false);
 	return DoShutDown();
 }
