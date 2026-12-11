@@ -21,26 +21,24 @@ static PrintConsole bottomConsole;
 static int bg;
 static int bgSub;
 
-DTCM_DATA bool didCardInit = false;
-DTCM_DATA bool dsiSDAvailable = false;
-DTCM_DATA bool iEVOSDAvailable = false;
-DTCM_DATA bool TopSelected = false;
-DTCM_DATA bool UpdateProgressText = false;
-DTCM_DATA bool ProgressTextLast = false;
-DTCM_DATA bool ProgressTextOnly = false;
+bool didCardInit = false;
+bool dsiSDAvailable = false;
+bool iEVOSDAvailable = false;
+bool TopSelected = false;
+bool UpdateProgressText = false;
+bool ProgressTextLast = false;
+bool ProgressTextOnly = false;
 
-DTCM_DATA unsigned int ProgressTracker = 0;
+unsigned int ProgressTracker = 0;
 
-DTCM_DATA const char* textBuffer = "X------------------------------X\nX------------------------------X";
-DTCM_DATA const char* textProgressBuffer = "X-----------------------------X\nX------------------------------X";
-
-
-DTCM_DATA int checkValue = -1;
-DTCM_DATA u8 readBuffer[1024 * sizeof(u8)];
-// DTCM_DATA u8 bannerBuffer[0x3000];
-DTCM_DATA u32 i, j;
+const char* textBuffer = "X------------------------------X\nX------------------------------X";
+const char* textProgressBuffer = "X-----------------------------X\nX------------------------------X";
 
 
+int checkValue = -1;
+u8 readBuffer[1024 * sizeof(u8)];
+// u8 bannerBuffer[0x3000];
+u32 i, j, currentOffset, startOffset, endOffset;
 
 
 void CustomConsoleInit() {
@@ -82,7 +80,7 @@ int DoShutDown() {
 }
 
 
-ITCM_CODE void dopause(const char* text, bool doExit) {
+void dopause(const char* text, bool doExit) {
 	while(1) {
 		scanKeys();
 		if(!keysUp())break;
@@ -98,7 +96,7 @@ ITCM_CODE void dopause(const char* text, bool doExit) {
 }
 
 
-ITCM_CODE void DoCardInit() {
+void DoCardInit() {
 	// Dumping now works even without card init but that may not be the case if it was inserted later or if launched via Unlaunch.
 	disableSlot1();
 	for(int i = 0; i < 25; i++)swiWaitForVBlank();
@@ -110,13 +108,7 @@ ITCM_CODE void DoCardInit() {
 }
 
 
-ITCM_CODE int DoRestore() {
-	printf("\nDoing Flash Init.\nPlease wait...\n");
-		
-	FlashEnable();
-	
-	consoleClear();
-	
+int DoRestore() {
 	printf("\nOpening ievodump file...\n");
 	
 	FILE* fp = fopen("ievodump.bin", "rb");
@@ -136,11 +128,15 @@ ITCM_CODE int DoRestore() {
 		return 0;
 	}
 	
-	u32 currentOffset = 0;
-	u32 bufferOffset = 0;
+	printf("\nDoing Flash Init.\nPlease wait...\n");
+	
+	FlashEnable();
+	
+	consoleClear();
+
 	
 	ProgressTracker = currentOffset;
-	textProgressBuffer = "\nErasing address: ";
+	textProgressBuffer = "\nErasing address: 0x";
 	textBuffer = "\nPlease wait...\n\n";
 	ProgressTextLast = true;
 	ProgressTextOnly = false;
@@ -148,26 +144,26 @@ ITCM_CODE int DoRestore() {
 	while(UpdateProgressText)swiWaitForVBlank();
 	
 	writeopen();
-	
-	for (currentOffset = 0; currentOffset < 0x800000; currentOffset += 0x10000) {
-		flasherase(currentOffset); // Erases a 0x10000 sized area. Must be aligned to a valid address that is a multiple of 0x10000.
+
+	for (currentOffset = 0; currentOffset < 0x80; currentOffset++) {
+		flasherase((currentOffset * 0x10000)); // Erases a 0x10000 sized area. Must be aligned to a valid address that is a multiple of 0x10000.
 		if (!UpdateProgressText) {
-			ProgressTracker = (unsigned int)currentOffset;
+			ProgressTracker = (unsigned int)(currentOffset * 0x10000);
 			UpdateProgressText = true;
 		}
 	}
 	
 	while(UpdateProgressText)swiWaitForVBlank();
-	
-	textProgressBuffer = "\nWriting address: ";
+
+	textProgressBuffer = "\nWriting address: 0x";
 	ProgressTracker = 0;
 	UpdateProgressText = true;
 	while(UpdateProgressText)swiWaitForVBlank();
 	
+	
 	for (currentOffset = 0; currentOffset < 0x800000; currentOffset += 0x400) {
 		fread(readBuffer, 1, 0x400, fp);
 		writear(readBuffer, currentOffset, 0x400);
-		bufferOffset += 0x400;
 		if (!UpdateProgressText) {
 			ProgressTracker = (unsigned int)currentOffset;
 			UpdateProgressText = true;
@@ -182,13 +178,7 @@ ITCM_CODE int DoRestore() {
 }
 
 
-ITCM_CODE int DoBannerWrite() {
-	printf("\nDoing Flash Init.\nPlease wait...\n");
-		
-	FlashEnable();
-	
-	consoleClear();
-	
+int DoBannerWrite() {
 	printf("\nOpening banner file...\n");
 	
 	FILE* fp = fopen("banner.bin", "rb");
@@ -207,20 +197,26 @@ ITCM_CODE int DoBannerWrite() {
 		dopause("\nbanner.bin file size mismatch!\n", true);
 		return 0;
 	}
-		
-	// u32 currentOffset = 0x177000; // Intended Banner Offset.
-	u32 currentOffset = 0x170000; // Nearest 64K aligned offset (0x10000)
-	u32 startOffset = currentOffset;
-	// u32 endOffset = 0x17A000; // end of intended banner region write (0x23C0 for TWL banner size + extra to account for original loop setup to write in 0x400 increments)
-	u32 endOffset = 0x180000; // end of 64K page for this region
-	u32 bufferOffset = 0;
 	
-	textProgressBuffer = "\nWriting address: ";
+	printf("\nDoing Flash Init.\nPlease wait...\n");
+	
+	FlashEnable();
+	
+	consoleClear();
+		
+	// currentOffset = 0x177000; // Intended Banner Offset.
+	currentOffset = 0x170000; // Nearest 64K aligned offset (0x10000)
+	startOffset = currentOffset;
+	// endOffset = 0x17A000; // end of intended banner region write (0x23C0 for TWL banner size + extra to account for original loop setup to write in 0x400 increments)
+	endOffset = 0x180000; // end of 64K page for this region
+	
+	textProgressBuffer = "\nWriting address: 0x";
 	textBuffer = "\nPlease wait...\n\n";
 	ProgressTracker = currentOffset;
 	ProgressTextLast = true;
 	ProgressTextOnly = false;
 	UpdateProgressText = true;
+	
 	while(UpdateProgressText)swiWaitForVBlank();
 	
 	writeopen();
@@ -230,12 +226,12 @@ ITCM_CODE int DoBannerWrite() {
 	for (currentOffset = startOffset; currentOffset < endOffset; currentOffset += 0x400) {
 		fread(readBuffer, 1, 0x400, fp);
 		writear(readBuffer, currentOffset, 0x400);
-		bufferOffset += 0x400;
 		if (!UpdateProgressText) {
 			ProgressTracker = (unsigned int)currentOffset;
 			UpdateProgressText = true;
 		}
 	}
+	
 	writeclose();
 	fclose(fp);
 	
@@ -270,7 +266,6 @@ ITCM_CODE int DoBannerWrite() {
 	currentOffset = 0x60000; // Nearest 64K aligned offset (0x10000)
 	startOffset = currentOffset;
 	endOffset = 0x70000; // end of 64K page for this region
-	bufferOffset = 0;
 	
 	textProgressBuffer = "\nWriting address: ";
 	textBuffer = "\nPlease wait...\n\n";
@@ -279,7 +274,7 @@ ITCM_CODE int DoBannerWrite() {
 	ProgressTextOnly = false;
 	UpdateProgressText = true;
 	while(UpdateProgressText)swiWaitForVBlank();
-	
+
 	writeopen();
 	
 	flasherase(currentOffset); // Erases a 0x10000 sized area. Must be aligned to a valid address that is a multiple of 0x10000.
@@ -287,7 +282,6 @@ ITCM_CODE int DoBannerWrite() {
 	for (currentOffset = startOffset; currentOffset < endOffset; currentOffset += 0x400) {
 		fread(readBuffer, 1, 0x400, fp_ntr);
 		writear(readBuffer, currentOffset, 0x400);
-		bufferOffset += 0x400;
 		if (!UpdateProgressText) {
 			ProgressTracker = (unsigned int)currentOffset;
 			UpdateProgressText = true;
@@ -306,7 +300,7 @@ ITCM_CODE int DoBannerWrite() {
 }
 
 
-ITCM_CODE int DoDump() {
+int DoDump() {
 	printf("\nDoing Flash Init.\nPlease wait...\n");
 		
 	FlashEnable();
@@ -429,7 +423,7 @@ int main(int argc, char *argv[]) {
     CustomConsoleInit();
     
 	defaultExceptionHandler();
-		
+
 	DoTopScreenPrint("\n\n\n\n\n\n\n\n\n\n\n    CycloDS iEvo Flash Tool");
 	
 	printf("\nDoing FAT Init. Please wait...\n");

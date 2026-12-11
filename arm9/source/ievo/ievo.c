@@ -1,7 +1,7 @@
 #include <nds.h>
 #include <nds/card.h>
 
-/*ITCM_CODE u32 exeflashcmd(u32 a,u8 b,bool c, bool d, bool e,bool f) {
+/*u32 exeflashcmd(u32 a,u8 b,bool c, bool d, bool e,bool f) {
  
 	REG_CARD_COMMAND[0] = 0x78; //Gamecard bus 8-byte Command Out
 	
@@ -24,7 +24,7 @@
 	return REG_CARD_DATA_RD;
 }*/
 
-ITCM_CODE u32 exeflashcmd(u32 a,u8 b,bool c, bool d, bool e,bool f) {
+u32 exeflashcmd(u32 a,u8 b,bool c, bool d, bool e,bool f) {
     *(vu8*)0x40001A8 = 0x78; //Gamecard bus 8-byte Command Out
         
 	u8 temp = c | (d << 1) | (e << 2) | (f << 3);
@@ -52,14 +52,14 @@ ITCM_CODE u32 exeflashcmd(u32 a,u8 b,bool c, bool d, bool e,bool f) {
 
 
 // start flash
-ITCM_CODE void FlashEnable() {
+void FlashEnable() {
 	exeflashcmd(0,0,1,1,1,0);
 	exeflashcmd(0,0,1,1,1,0);
 	exeflashcmd(0,0,1,1,1,0);
 }
 
 
-ITCM_CODE void waitforflash() {
+void waitforflash() {
 	start:
 	exeflashcmd(0,0x0,0,1,1,0);
 	exeflashcmd(0,0x0,0,0,1,0);
@@ -70,7 +70,7 @@ ITCM_CODE void waitforflash() {
 	if(temp != temp2)goto start;
 }
  
-ITCM_CODE void flasherase(u32 addr) {
+void flasherase(u32 addr) {
 	//maker stor r0 on stack with offset 0xC
 	exeflashcmd(0xAAA,0xAA,0,1,1,1);
 	exeflashcmd(0xAAA,0xAA,0,1,0,1);
@@ -98,7 +98,7 @@ ITCM_CODE void flasherase(u32 addr) {
 	waitforflash();
 }
 
-ITCM_CODE void writeopen() {
+void writeopen() {
 	exeflashcmd(0xAAA,0xAA,0,1,1,1);
 	exeflashcmd(0xAAA,0xAA,0,1,0,1);
 	exeflashcmd(0xAAA,0xAA,0,1,1,1);
@@ -112,7 +112,7 @@ ITCM_CODE void writeopen() {
 	exeflashcmd(0xAAA,0x20,0,1,1,1);
 }
  
-ITCM_CODE void flashwrite(u8 Byte, u32 addr) {
+void flashwrite(u8 Byte, u32 addr) {
 	exeflashcmd(0x0,0xA0,0,1,0,1);
 	exeflashcmd(0x0,0xA0,0,1,1,1);
 	exeflashcmd(addr,Byte,0,1,0,1);
@@ -120,7 +120,7 @@ ITCM_CODE void flashwrite(u8 Byte, u32 addr) {
 	waitforflash();
 }
 
-ITCM_CODE void writeclose() {
+void writeclose() {
 	exeflashcmd(0x0,0x90,0,1,1,1);
 	exeflashcmd(0x0,0x90,0,1,0,1);
 	exeflashcmd(0x0,0x90,0,1,1,1);
@@ -131,13 +131,13 @@ ITCM_CODE void writeclose() {
 }
 
  
-ITCM_CODE u8 readbyte(u32 addr) {
+vu8 readbyte(u32 addr) {
 	exeflashcmd(addr,0,0,0,1,0);
     u32 temp = exeflashcmd(addr,0,0,0,1,0);
     return (temp >> 0x8) & 0xFF;
 }
 
-ITCM_CODE void readar(u8* dest, uint src, uint size) {
+void readar(u8* dest, uint src, uint size) {
 	uint i = 0;
 	while(i < size) {
 		dest[i] = readbyte(src + i);
@@ -146,7 +146,7 @@ ITCM_CODE void readar(u8* dest, uint src, uint size) {
 }
 
 
-ITCM_CODE void writear(u8* src, uint destoffset, uint size) {
+void writear(u8* src, uint destoffset, uint size) {
 	uint i = 0;
 	while(i < size) {
 		flashwrite(src[i], destoffset + i);
