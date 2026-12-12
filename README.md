@@ -37,8 +37,10 @@ Research into what is stored on flashrom thus far:
 
 Use the `cycloFiles` directory on the SD volume selected by the tool.
 
-- **A** dumps the full flash to `ievodump.bin`. This overwrites an existing file
-  by that name, so keep a separate copy of your original dump.
+- **A** dumps the full flash to `ievodump.bin` if the name is available.
+  Later dumps use the next free numbered name such as `ievodump-001.bin`.
+  The tool displays the saved filename. An interrupted dump may leave a
+  `.part` file. Restore always reads `ievodump.bin`.
 - **SELECT** restores from an 8 MiB `ievodump.bin`. It reads one whole sector
   from the file before modifying that sector, skips unchanged sectors, and
   verifies the erase and the programmed data. A final pass compares all 8 MiB

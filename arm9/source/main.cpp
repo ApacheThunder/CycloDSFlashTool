@@ -10,6 +10,7 @@
 #include "font.h"
 
 #include "ievo/ievo.h"
+#include "ievo/dump_output.h"
 #include "ievo/flash_ops.h"
 #include "common/dldi_tools.h"
 #include "common/dldi_binaries.h"
@@ -579,12 +580,9 @@ int DoDump() {
 	
 	printf("\nOpening output file...\n");
 	
-	FILE* fp = fopen("ievodump.bin", "wb");
-	
-	if(fp == NULL){
-		dopause("\nCould not open ievodump.bin!\n", true);
-		return 0;
-	}
+	ievo::DumpOutput output{};
+	if (!ievo::OpenDumpOutput(output))
+		return FinishOperation("\nCould not create a new dump file.\n");
 	
 	consoleClear();
 	
@@ -598,23 +596,22 @@ int DoDump() {
 		for (j = i * 0x400; j < 0x400 + i * 0x400; j++) {
 			readar(readBuffer, j * 0x400, 0x400);
 			if (flashFault()->kind) {
-				fclose(fp);
+				ievo::CloseDumpOutput(output, false);
 				return ReportTransportError();
 			}
-			if (fwrite(readBuffer, 0x400, 1, fp) != 1) {
-				fclose(fp);
+			if (fwrite(readBuffer, 0x400, 1, output.file) != 1) {
+				ievo::CloseDumpOutput(output, false);
 				return FinishOperation("\nDump output write failed.\n");
 			}
 			if (j % 0x100 == 0)printf("#");
 		}
 	}
 	
-	fclose(fp);
-	
 	consoleClear();
-	
-	dopause("\nDone!\n\nPress any button to exit...", false);
-	return DoShutDown();
+	if (!ievo::CloseDumpOutput(output, true))
+		return FinishOperation("\nCould not finish saving dump.\n");
+	printf("\nSaved flash dump to\n%s\n", output.name);
+	return FinishOperation("\nPress any button to exit...");
 }
 
 
@@ -746,12 +743,11 @@ int main(int argc, char *argv[]) {
         DoShutDown();
     }
 	
-	if (dsiSDAvailable) { 
-		if(access("sd:/cycloFiles", F_OK) != 0)mkdir("sd:/cycloFiles", 0777); 
-		if (access("sd:/cycloFiles", F_OK) == 0)chdir("sd:/cycloFiles");
-	} else {
-		if(access("fat:/cycloFiles", F_OK) != 0)mkdir("fat:/cycloFiles", 0777);
-		if (access("fat:/cycloFiles", F_OK) == 0)chdir("fat:/cycloFiles");
+	const char* directory = dsiSDAvailable ? "sd:/cycloFiles" : "fat:/cycloFiles";
+	if (chdir(directory) != 0 &&
+	    ((mkdir(directory, 0777) != 0 && errno != EEXIST) || chdir(directory) != 0)) {
+		printf("\nCould not open directory\n%s\n", directory);
+		return FinishOperation("\nPress any button to exit...");
 	}
 		
 	switch (MainMenu()) {

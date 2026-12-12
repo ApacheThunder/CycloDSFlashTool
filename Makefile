@@ -14,39 +14,38 @@ NITRO_FILES	:=
 
 include $(DEVKITARM)/ds_rules
 
-.PHONY: checkarm7 checkarm9 clean
+.PHONY: all checkarm7 checkarm9 clean FORCE
 
 #---------------------------------------------------------------------------------
 # main targets
 #---------------------------------------------------------------------------------
-all: checkarm7 checkarm9 $(TARGET).nds $(TARGET).dsi
+all: $(TARGET).nds $(TARGET).dsi
 
 #---------------------------------------------------------------------------------
-checkarm7:
-	$(MAKE) -C arm7
+checkarm7: arm7/$(TARGET).elf
 	
 #---------------------------------------------------------------------------------
-checkarm9:
-	$(MAKE) -C arm9
+checkarm9: arm9/$(TARGET).elf
 
 #---------------------------------------------------------------------------------
-$(TARGET).nds	: $(NITRO_FILES) arm7/$(TARGET).elf arm9/$(TARGET).elf
+$(TARGET).nds	: $(NITRO_FILES) banner.bin arm7/$(TARGET).elf arm9/$(TARGET).elf
 	ndstool	-c $(TARGET).nds -7 arm7/$(TARGET).elf -9 arm9/$(TARGET).elf \
 	-h 0x200 -t banner.bin \
 	$(_ADDFILES)
 
-$(TARGET).dsi	: $(NITRO_FILES) arm7/$(TARGET).elf arm9/$(TARGET).elf
+$(TARGET).dsi	: $(NITRO_FILES) banner.bin arm7/$(TARGET).elf arm9/$(TARGET).elf
 	ndstool	-c $(TARGET).dsi -7 arm7/$(TARGET).elf -9 arm9/$(TARGET).elf \
 	-g CYFE 01 "CYCLOTOOL" -z 80040000 -u 00030004 -a 00000138 -p 0001 \
 	-t banner.bin \
 	$(_ADDFILES)
 	
 #---------------------------------------------------------------------------------
-arm7/$(TARGET).elf:
+# Refresh each ELF through its own makefile before checking the ROM timestamps.
+arm7/$(TARGET).elf: FORCE
 	$(MAKE) -C arm7
 	
 #---------------------------------------------------------------------------------
-arm9/$(TARGET).elf:
+arm9/$(TARGET).elf: FORCE
 	$(MAKE) -C arm9
 
 #---------------------------------------------------------------------------------
