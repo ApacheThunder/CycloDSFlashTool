@@ -329,18 +329,21 @@ void DoBlockTableGeneration() {
 
 void DoBinaryInjection() {
 	
+	FILE* headerFile = fopen("header.bin", "rb");
 	FILE* arm7File = fopen("arm7.bin", "rb");
 	FILE* arm9File = fopen("arm9.bin", "rb");
 	FILE* dumpFile = fopen("ievodump_new.bin", "rb+");
 	
-	if (arm7File == NULL || arm9File == NULL || dumpFile == NULL) {
+	if (headerFile == NULL || arm7File == NULL || arm9File == NULL || dumpFile == NULL) {
 		dopause("\nNeeded files are missing!\n", false);
 		return;
 	}
 	
+	fseek(headerFile, 0, SEEK_END);
 	fseek(arm7File, 0, SEEK_END);
 	fseek(arm9File, 0, SEEK_END);
 	fseek(dumpFile, 0, SEEK_END);
+    auto fileLengthHeaderFile = ftell(headerFile);
     auto fileLengthArm7File = ftell(arm7File);
     auto fileLengthArm9File = ftell(arm9File);
     auto fileLengthDumpFile = ftell(dumpFile);
@@ -349,14 +352,36 @@ void DoBinaryInjection() {
     fseek(dumpFile, 0, SEEK_SET);
 	
 	
-	if ((u64)fileLengthArm7File != 0x2A000 || (u64)fileLengthArm9File != 0x127000 || (u64)fileLengthDumpFile != 0x800000) {
+	if (((u64)fileLengthHeaderFile != 0x1000 && (u64)fileLengthHeaderFile != 0x200) || (u64)fileLengthArm7File != 0x2A000 || (u64)fileLengthArm9File != 0x127000 || (u64)fileLengthDumpFile != 0x800000) {
 		dopause("\nFile Size Mismatch!\n", false);
 		return;
 	}
 
 	a7BlockCount = 0;
 	a9BlockCount = 0;
-
+		
+	consoleClear();
+	iprintf("\nInjecting Header: 0x%08x", (unsigned int)0x16B000);
+	
+	fread(armDataBuffer, 1, (u64)fileLengthHeaderFile, headerFile);
+	fclose(headerFile);
+	
+	if (fseek(dumpFile, 0x16B000, SEEK_SET) != 0) {
+		fclose(arm7File);
+		fclose(arm9File);
+		fclose(dumpFile);
+		dopause("\nfseek failed in ievodump file!\n", true);
+		return;
+	}
+	
+	if (fwrite(armDataBuffer, (u64)fileLengthHeaderFile, 1, dumpFile) != 1) {
+		fclose(arm7File);
+		fclose(arm9File);
+		fclose(dumpFile);
+		dopause("\nWrite failed in ievodump file!\n", true);
+		return;
+	}
+	
 	for (u32 b7 = 0; b7 < 0x2A; b7++) {
 		curBlockTableValue = arm7BlockTable[b7];
 		if (curBlockTableValue == 0xFFFFFFFF) {
