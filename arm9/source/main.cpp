@@ -15,6 +15,12 @@
 #include "common/dldi_binaries.h"
 #include "common/read_card.h"
 
+#include "blocktables.h"
+
+#ifdef DEVBUILD
+	#include "common/crc.h"
+#endif
+
 #define TWL_HEADER 0x02FFE000
 
 static PrintConsole topConsole;
@@ -28,12 +34,28 @@ bool dsiSDAvailable = false;
 bool iEVOSDAvailable = false;
 int checkValue = -1;
 u8 readBuffer[0x400];
-u32 i, j;
+u32 i, j, blocksRemaining, currentOffset, curBlockTableValue, a7BlockCount, a9BlockCount;
+
 
 // Main RAM, not DTCM or the stack.
 static u8 sectorBuffer[ievo::MaxSectorSize];
 static u8 ntrBanner[ievo::NtrBannerSize];
 static u8 twlBanner[ievo::TwlBannerSize];
+
+
+ALIGN(16) extern u32 arm7Table[0x200];
+ALIGN(16) extern u32 arm9Table[0x200];
+
+#ifdef DEVBUILD
+	u32 currentBlock, armDataCRC, flashDataCRC;
+	static u32 arm7blocktable[0x800];
+	static u32 arm9blocktable[0x800];
+	static u8 blockBuffer[0x1000];
+	static u8 dumpFileBuffer[0x1000];
+#endif
+
+static u8 armDataBuffer[0x1000];
+
 
 void CustomConsoleInit() {
 	videoSetMode(MODE_0_2D);
@@ -173,6 +195,255 @@ static int ReportFlashError(const ievo::Mismatch& error) {
 static bool CheckFileSize(FILE* fp, long bytes) {
 	return fseek(fp, 0, SEEK_END) == 0 && ftell(fp) == bytes && fseek(fp, 0, SEEK_SET) == 0;
 }
+
+#ifdef DEVBUILD
+void DoBlockTableGeneration() {
+	
+	FILE* arm7File = fopen("arm7.bin", "rb");
+	FILE* arm9File = fopen("arm9.bin", "rb");
+	FILE* dumpFile = fopen("ievotwlflash.bin", "rb");
+	
+	if (arm7File == NULL || arm9File == NULL || dumpFile == NULL) {
+		dopause("\nNeeded files are missing!\n", false);
+		return;
+	}
+	
+	fseek(dumpFile, 0, SEEK_END);
+    auto fileLength = ftell(dumpFile);
+    fseek(dumpFile, 0, SEEK_SET);
+	
+	
+	if ((u64)fileLength != 0x691000) {
+		dopause("\nievotwlflash size mismatch!\n", false);
+		return;
+	}
+	
+	for (currentOffset = 0; currentOffset < 0x800; currentOffset++)arm7blocktable[currentOffset] = 0xFFFFFFFF;
+	for (currentOffset = 0; currentOffset < 0x800; currentOffset++)arm9blocktable[currentOffset] = 0xFFFFFFFF;
+	for (currentOffset = 0; currentOffset < 0x1000; currentOffset++)blockBuffer[currentOffset] = 0;
+	for (currentOffset = 0; currentOffset < 0x1000; currentOffset++)armDataBuffer[currentOffset] = 0;
+	
+	textProgressBuffer = "\nBuilding ARM7 Table: ";
+	textBuffer = "\nPlease wait...\n\n";
+	ProgressTracker = currentOffset;
+	ProgressTextLast = true;
+	ProgressTextOnly = false;
+	UpdateProgressText = true;
+	ProgressTracker = 0;
+	currentBlock = 0;
+	u32 a7BlockCount = 0;
+	u32 a9BlockCount = 0;
+	while(UpdateProgressText)swiWaitForVBlank();
+
+	for (u32 a7 = 0; a7 < 0x02A000; a7 += 0x1000) {
+		fread(armDataBuffer, 1, 0x1000, arm7File);
+		armDataCRC = crc32((const char*)armDataBuffer, 0x1000);
+		fseek(dumpFile, 0, SEEK_SET); // read file again starting at 0
+		for (currentOffset = 0; currentOffset < 0x691000; currentOffset += 0x1000) {
+			fread(dumpFileBuffer, 1, 0x1000, dumpFile);
+			flashDataCRC = crc32((const char*)dumpFileBuffer, 0x1000);
+			if (flashDataCRC == armDataCRC) {
+				arm7blocktable[currentBlock] = (currentOffset + 0x16F000);
+				currentBlock++;
+				break;
+			}
+		}
+		if (!UpdateProgressText) {
+			ProgressTracker = (unsigned int)a7;
+			UpdateProgressText = true;
+		}
+		if (currentBlock > 0x695)break;
+	}
+	
+	a7BlockCount = currentBlock;
+	
+	
+	textProgressBuffer = "\nBuilding ARM9 Table: ";
+	textBuffer = "\nPlease wait...\n\n";
+	ProgressTracker = currentOffset;
+	UpdateProgressText = true;
+	ProgressTracker = 0;
+	currentBlock = 0;
+	while(UpdateProgressText)swiWaitForVBlank();
+	
+	
+	for (u32 a9 = 0; a9 < 0x170000; a9 += 0x1000) {
+		fread(armDataBuffer, 1, 0x1000, arm9File);
+		armDataCRC = crc32((const char*)armDataBuffer, 0x1000);
+		fseek(dumpFile, 0, SEEK_SET); // read file again starting at 0
+		for (currentOffset = 0; currentOffset < 0x691000; currentOffset += 0x1000) {
+			fread(dumpFileBuffer, 1, 0x1000, dumpFile);
+			flashDataCRC = crc32((const char*)dumpFileBuffer, 0x1000);
+			if (flashDataCRC == armDataCRC) {
+				arm9blocktable[currentBlock] = (currentOffset + 0x16F000);
+				currentBlock++;
+				break;
+			}
+		}
+		if (!UpdateProgressText) {
+			ProgressTracker = (unsigned int)a9;
+			UpdateProgressText = true;
+		}
+		if (currentBlock > 0x695)break;
+	}
+	
+	a9BlockCount = currentBlock;
+		
+	fclose(arm7File);
+	fclose(arm9File);
+	fclose(dumpFile);
+	
+	FILE* arm7TableFile = fopen("arm7Table.bin", "wb");
+	
+	if (arm7TableFile == NULL) {
+		dopause("\nFailed to create arm7Table file!\n", false);
+		currentOffset = 0;
+		currentBlock = 0;
+		return;
+	}
+	
+	fwrite(arm7blocktable, 0x800, 1, arm7TableFile);
+	fclose(arm7TableFile);
+	
+	FILE* arm9TableFile = fopen("arm9Table.bin", "wb");
+	
+	if (arm9TableFile == NULL) {
+		dopause("\nFailed to create arm9Table file!\n", false);
+		currentOffset = 0;
+		currentBlock = 0;
+		return;
+	}
+	
+	fwrite(arm9blocktable, 0x800, 1, arm9TableFile);
+	fclose(arm9TableFile);
+	
+	currentOffset = 0;
+	currentBlock = 0;
+	
+	printf("\nFinished!");
+	printf("\nARM7 Blocks Found: %d", (int)a7BlockCount);
+	printf("\nARM9 Blocks Found: %d", (int)a9BlockCount);
+	dopause("\n\n\n\nPress any button to exit...\n", false);
+}
+#endif
+
+void DoBinaryInjection() {
+	
+	FILE* arm7File = fopen("arm7.bin", "rb");
+	FILE* arm9File = fopen("arm9.bin", "rb");
+	FILE* dumpFile = fopen("ievodump_new.bin", "rb+");
+	
+	if (arm7File == NULL || arm9File == NULL || dumpFile == NULL) {
+		dopause("\nNeeded files are missing!\n", false);
+		return;
+	}
+	
+	fseek(arm7File, 0, SEEK_END);
+	fseek(arm9File, 0, SEEK_END);
+	fseek(dumpFile, 0, SEEK_END);
+    auto fileLengthArm7File = ftell(arm7File);
+    auto fileLengthArm9File = ftell(arm9File);
+    auto fileLengthDumpFile = ftell(dumpFile);
+    fseek(arm7File, 0, SEEK_SET);
+    fseek(arm9File, 0, SEEK_SET);
+    fseek(dumpFile, 0, SEEK_SET);
+	
+	
+	if ((u64)fileLengthArm7File != 0x2A000 || (u64)fileLengthArm9File != 0x127000 || (u64)fileLengthDumpFile != 0x800000) {
+		dopause("\nFile Size Mismatch!\n", false);
+		return;
+	}
+
+	a7BlockCount = 0;
+	a9BlockCount = 0;
+
+	for (u32 b7 = 0; b7 < 0x2A; b7++) {
+		curBlockTableValue = arm7BlockTable[b7];
+		if (curBlockTableValue == 0xFFFFFFFF) {
+			dopause("\nRan out of available blocks!\n", false);
+			break;
+		}
+		if (curBlockTableValue > 0x7FF000 || curBlockTableValue < 0x16F000) {
+			consoleClear();
+			iprintf("\nInjecting ARM7: 0x%08x", (unsigned int)curBlockTableValue);
+			dopause("\n\nRequested Address out of range!\n", false);
+			break;
+		}
+		
+		
+		consoleClear();
+		iprintf("\nInjecting ARM7: 0x%08x", (unsigned int)curBlockTableValue);
+		printf("\nPlease wait...\n\n");
+		
+		fread(armDataBuffer, 1, 0x1000, arm7File);
+		
+		if (fseek(dumpFile, curBlockTableValue, SEEK_SET) != 0) {
+			fclose(arm7File);
+			fclose(arm9File);
+			fclose(dumpFile);
+			dopause("\nfseek failed in ievodump file!\n", true);
+			return;
+		}
+		if (fwrite(armDataBuffer, 0x1000, 1, dumpFile) != 1) {
+			fclose(arm7File);
+			fclose(arm9File);
+			fclose(dumpFile);
+			dopause("\nWrite failed in ievodump file!\n", true);
+			return;
+		}
+		a7BlockCount++;
+	}
+	
+	fclose(arm7File);
+	fseek(dumpFile, 0, SEEK_SET);
+	
+	for (u32 b9 = 0; b9 < 0x127; b9++) {
+		curBlockTableValue = arm9BlockTable[b9];
+		if (curBlockTableValue == 0xFFFFFFFF) {
+			dopause("\nRan out of available blocks!\n", false);
+			break;
+		}
+		if (curBlockTableValue > 0x7FF000 || curBlockTableValue < 0x16F000) {
+			consoleClear();
+			iprintf("\nInjecting ARM9: 0x%08x", (unsigned int)curBlockTableValue);
+			dopause("\n\nRequested Address out of range!\n", false);
+			break;
+		}
+
+		consoleClear();
+		iprintf("\nInjecting ARM9: 0x%08x", (unsigned int)curBlockTableValue);
+		printf("\nPlease wait...\n\n");
+		
+		fread(armDataBuffer, 1, 0x1000, arm9File);
+		
+		if (fseek(dumpFile, curBlockTableValue, SEEK_SET) != 0) {
+			fclose(arm7File);
+			fclose(arm9File);
+			fclose(dumpFile);
+			dopause("\nfseek failed in ievodump file!\n", true);
+			return;
+		}
+		if (fwrite(armDataBuffer, 0x1000, 1, dumpFile) != 1) {
+			fclose(arm7File);
+			fclose(arm9File);
+			fclose(dumpFile);
+			dopause("\nWrite failed in ievodump file!\n", true);
+			return;
+		}
+		a9BlockCount++;
+	}
+	
+	fclose(arm9File);
+	fclose(dumpFile);
+	
+	currentOffset = 0;
+	
+	printf("\nFinished!\n");
+	printf("\nARM7 Blocks Written: %d", (int)a7BlockCount);
+	printf("\nARM9 Blocks Written: %d", (int)a9BlockCount);
+	dopause("\n\n\n\nPress any button to exit...\n", false);
+}
+
 
 int DoRestore() {
 	consoleClear();
@@ -347,6 +618,40 @@ int DoDump() {
 }
 
 
+int UtilityMenu() {
+	int utilityValue2 = -1;
+	consoleClear();
+	#ifdef DEVBUILD
+		printf("\nPress [A] to generate block table.\n");
+	#else
+		printf("\nPress [A] to inject binaries.\n");
+	#endif
+	printf("\n\n\n\nPress [B] to exit Main Menu.\n");
+	while(utilityValue2 == -1) {
+		swiWaitForVBlank();
+		scanKeys();
+		switch (keysDown()) {
+			case KEY_A: 		{
+									#ifdef DEVBUILD
+									DoBlockTableGeneration();
+									#else
+									DoBinaryInjection();
+									#endif
+									return -1;
+								} break;
+			case KEY_B:			{ utilityValue2 = 0; } break;
+		}
+	}
+	while(1) {
+		scanKeys();
+		if(!keysUp())break;
+		swiWaitForVBlank();
+	}
+	consoleClear();
+	return utilityValue2;
+}
+
+
 int MainMenu() {
 	checkValue = -1;
 	if (dsiSDAvailable) { 
@@ -369,10 +674,13 @@ int MainMenu() {
 	}
 	
 	consoleClear();	
+	REPRINT:
 	printf("\nPress [A] dump iEvo flashrom\n");
 	printf("\nPress [Y] write custom banner\n");
 	printf("\nPress [SELECT] to do restore\n");
-	printf("\n[START] rewrite 0x200000 only\n[L] rewrite 0x2E0000 only\n");
+	printf("\n[START] restore 0x200000 only\n");
+	printf("\n[L] restore 0x2E0000 only\n");
+	printf("\nPress [R] for Utility Menu\n");
 	if (dsiSDAvailable && !didCardInit)printf("\nPress [X] to do card init\n");
 	if (!dsiSDAvailable)printf("\n");
 	printf("\n\n\n\nPress [B] to exit\n");
@@ -391,15 +699,21 @@ int MainMenu() {
 										printf("\nDoing Card Init Please Wait...\n");
 										DoCardInit();
 										consoleClear();
-										printf("\nPress [A] dump iEvo flashrom\n");
-										printf("\nPress [Y] write custom banner\n");
-										printf("\nPress [SELECT] to do restore\n");
-										printf("\n[START] rewrite 0x200000 only\n[L] rewrite 0x2E0000 only\n");
-										printf("\n\n\n\n\nPress [B] to exit\n");
+										goto REPRINT;
 									}
 								} break;
 			case KEY_START:	{ checkValue = 4; } break;
 			case KEY_L:		{ checkValue = 5; } break;
+			case KEY_R:		{ 
+								if (UtilityMenu() == -1)return -1;
+								while(1) {
+									scanKeys();
+									if(!keysUp())break;
+									swiWaitForVBlank();
+								}
+								consoleClear();
+								goto REPRINT;
+							} break;
 		}
 	}
 	return checkValue;

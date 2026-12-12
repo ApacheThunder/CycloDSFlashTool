@@ -56,3 +56,4 @@ title/
 
 # Include Banner Binary without removing BIN file type exclusion.
 !banner.bin
+!arm9/binaries/*.bin
