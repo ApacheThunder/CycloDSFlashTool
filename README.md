@@ -32,3 +32,51 @@ Research into what is stored on flashrom thus far:
 * 0x16B000 : Stored copy of Cooking Coach rom. Note that unlike the Mech Assault rom, this one is only stored once.
 
 * 0x177000 : Banner for Cooking Coach Rom (0x23C0 in size as expected).
+
+## Flash restore and custom banners
+
+Use the `cycloFiles` directory on the SD volume selected by the tool.
+
+- **A** dumps the full flash to `ievodump.bin`. This overwrites an existing file
+  by that name, so keep a separate copy of your original dump.
+- **SELECT** restores from an 8 MiB `ievodump.bin`. It reads one whole sector
+  from the file before modifying that sector, skips unchanged sectors, and
+  verifies the erase and the programmed data. A final pass compares all 8 MiB
+  against the input.
+- **Y** accepts a raw 0x23C0-byte DSi (TWL) banner named `banner.bin`, a raw
+  0x840-byte DS (NTR) banner named `banner_ntr.bin`, or both. These are banner
+  payloads, not 64 KiB sector images. The tool uses the documented Cooking
+  Coach and MechAssault layout, preserves bytes outside each banner, and
+  verifies each modified sector. A 64 KiB sector file from an earlier build
+  must be trimmed to the banner payload before use.
+
+An erase or readback failure stops the operation and reports the address,
+expected byte and actual byte. Sectors already processed are not rolled back.
+
+Host tests with simulated NOR flash:
+
+```sh
+g++ -std=c++11 -Wall -Wextra -Werror -Iarm9/source/ievo \
+    tests/flash_ops_test.cpp arm9/source/ievo/flash_ops.cpp -o /tmp/ievo-flash-test
+/tmp/ievo-flash-test
+```
+
+## Diagnostic build
+
+The restore uses eight 8 KiB sectors below `0x10000` and 64 KiB sectors
+above that. It verifies each changed sector after erase and after programming.
+If the flash transport stalls, it reports the operation, target address,
+actual bus address, and last status samples. ROMCTRL data ready has a 100 ms
+limit. The stock flash completion poll has a 5 s erase limit and a 500 ms
+program limit. A timeout stops further flash commands. Power-cycle before
+trying again.
+
+The low-level timeout handling can be tested without hardware:
+
+```sh
+cc -std=c11 -Wall -Wextra -Werror -Itests/mock_nds -Iarm9/source/ievo \
+   tests/flash_bus_test.c arm9/source/ievo/ievo.c -o /tmp/ievo-bus-test
+/tmp/ievo-bus-test normal
+/tmp/ievo-bus-test ready
+/tmp/ievo-bus-test busy
+```

@@ -3,12 +3,14 @@
 #include <string.h>
 #include <stdio.h>
 #include <dirent.h>
+#include <errno.h>
 
 #include "nds/arm9/console.h"
 
 #include "font.h"
 
 #include "ievo/ievo.h"
+#include "ievo/flash_ops.h"
 #include "common/dldi_tools.h"
 #include "common/dldi_binaries.h"
 #include "common/read_card.h"
@@ -24,22 +26,14 @@ static int bgSub;
 bool didCardInit = false;
 bool dsiSDAvailable = false;
 bool iEVOSDAvailable = false;
-bool TopSelected = false;
-bool UpdateProgressText = false;
-bool ProgressTextLast = false;
-bool ProgressTextOnly = false;
-
-unsigned int ProgressTracker = 0;
-
-const char* textBuffer = "X------------------------------X\nX------------------------------X";
-const char* textProgressBuffer = "X-----------------------------X\nX------------------------------X";
-
-
 int checkValue = -1;
-u8 readBuffer[1024 * sizeof(u8)];
-// u8 bannerBuffer[0x3000];
-u32 i, j, currentOffset, startOffset, endOffset;
+u8 readBuffer[0x400];
+u32 i, j;
 
+// Main RAM, not DTCM or the stack.
+static u8 sectorBuffer[ievo::MaxSectorSize];
+static u8 ntrBanner[ievo::NtrBannerSize];
+static u8 twlBanner[ievo::TwlBannerSize];
 
 void CustomConsoleInit() {
 	videoSetMode(MODE_0_2D);
@@ -108,202 +102,163 @@ void DoCardInit() {
 }
 
 
-int DoRestore() {
-	printf("\nOpening ievodump file...\n");
-	
-	FILE* fp = fopen("ievodump.bin", "rb");
-	
-	if (fp == NULL) {
-		consoleClear();
-		dopause("\nCould not open ievodump.bin!\n", true);
-		return 0;
+static const char* PhaseName(ievo::Phase phase) {
+	switch (phase) {
+		case ievo::Phase::Erase: return "Erasing sector";
+		case ievo::Phase::Program: return "Writing sector";
+		case ievo::Phase::Verify: return "Verifying sector";
+		case ievo::Phase::VerifyImage: return "Verifying restore";
 	}
-	
-	fseek(fp, 0, SEEK_END);
-    auto fileLength = ftell(fp);
-    fseek(fp, 0, SEEK_SET);
-	
-	if ((u64)fileLength != 0x800000) {
-		dopause("\nievodump.bin file size mismatch!\n", true);
-		return 0;
-	}
-	
-	printf("\nDoing Flash Init.\nPlease wait...\n");
-	
-	FlashEnable();
-	
+	return "Flash operation";
+}
+
+static void ShowProgress(ievo::Phase phase, uint32_t address) {
 	consoleClear();
+	printf("\n%s\n%08lx\n\nPlease wait...\n", PhaseName(phase), (unsigned long)address);
+}
 
-	
-	ProgressTracker = currentOffset;
-	textProgressBuffer = "\nErasing address: 0x";
-	textBuffer = "\nPlease wait...\n\n";
-	ProgressTextLast = true;
-	ProgressTextOnly = false;
-	UpdateProgressText = true;
-	while(UpdateProgressText)swiWaitForVBlank();
-	
-	writeopen();
-
-	for (currentOffset = 0; currentOffset < 0x80; currentOffset++) {
-		flasherase((currentOffset * 0x10000)); // Erases a 0x10000 sized area. Must be aligned to a valid address that is a multiple of 0x10000.
-		if (!UpdateProgressText) {
-			ProgressTracker = (unsigned int)(currentOffset * 0x10000);
-			UpdateProgressText = true;
-		}
-	}
-	
-	while(UpdateProgressText)swiWaitForVBlank();
-
-	textProgressBuffer = "\nWriting address: 0x";
-	ProgressTracker = 0;
-	UpdateProgressText = true;
-	while(UpdateProgressText)swiWaitForVBlank();
-	
-	
-	for (currentOffset = 0; currentOffset < 0x800000; currentOffset += 0x400) {
-		fread(readBuffer, 1, 0x400, fp);
-		writear(readBuffer, currentOffset, 0x400);
-		if (!UpdateProgressText) {
-			ProgressTracker = (unsigned int)currentOffset;
-			UpdateProgressText = true;
-		}
-	}
-	
-	writeclose();
-	fclose(fp);
-		
-	dopause("\nDone!\nPress any button to exit...", false);
+static int FinishOperation(const char* message) {
+	dopause(message, false);
 	return DoShutDown();
 }
 
+static const char* FlashOperationName(FlashOperation operation) {
+	switch (operation) {
+		case FLASH_OP_ENABLE: return "Flash init";
+		case FLASH_OP_ERASE: return "Sector erase";
+		case FLASH_OP_PROGRAM_OPEN: return "Entering program mode";
+		case FLASH_OP_PROGRAM: return "Programming byte";
+		case FLASH_OP_PROGRAM_CLOSE: return "Leaving program mode";
+		case FLASH_OP_READ: return "Reading byte";
+	}
+	return "Flash operation";
+}
+
+static int ReportTransportError() {
+	const FlashFault* fault = flashFault();
+	consoleClear();
+	printf("\n%s\n%s\nTarget:   %08lx\nBus addr: %08lx\nFirst:    %08lx\nLast:     %08lx\n",
+	       fault->kind == FLASH_FAULT_DATA_READY ? "ROMCTRL data ready timeout"
+	                                           : "Flash busy timeout",
+	       FlashOperationName(fault->operation), (unsigned long)fault->address, (unsigned long)fault->busAddress,
+	       (unsigned long)fault->first, (unsigned long)fault->last);
+	return FinishOperation("\nStopped. Data may be partial.\nPress any button to exit...");
+}
+
+static int ReportFlashError(const ievo::Mismatch& error) {
+	if (flashFault()->kind)
+		return ReportTransportError();
+	consoleClear();
+	printf("\n%s failed\nAddress: %08lx\nExpected: %02x  Read: %02x\n",
+	       PhaseName(error.phase), (unsigned long)error.address,
+	       (unsigned int)error.expected, (unsigned int)error.actual);
+	return FinishOperation("\nStopped. Data may be partial.\nPress any button to exit...");
+}
+
+static bool CheckFileSize(FILE* fp, long bytes) {
+	return fseek(fp, 0, SEEK_END) == 0 && ftell(fp) == bytes && fseek(fp, 0, SEEK_SET) == 0;
+}
+
+int DoRestore() {
+	consoleClear();
+	FILE* fp = fopen("ievodump.bin", "rb");
+	if (!fp)
+		return FinishOperation("\nCould not open ievodump.bin!\n");
+
+	if (!CheckFileSize(fp, ievo::FlashSize)) {
+		fclose(fp);
+		return FinishOperation("\nExpected an 8 MiB restore file.\n");
+	}
+
+	FlashEnable();
+	if (flashFault()->kind) {
+		fclose(fp);
+		return ReportTransportError();
+	}
+	ievo::Mismatch error{};
+	for (uint32_t base = 0; base < ievo::FlashSize; base += ievo::SectorSize(base)) {
+		ShowProgress(ievo::Phase::Verify, base);
+		const size_t length = ievo::SectorSize(base);
+		if (fread(sectorBuffer, 1, length, fp) != length) {
+			fclose(fp);
+			printf("\nRestore input read failed.\n");
+			return FinishOperation("Stopped. Data may be partial.\n");
+		}
+		if (!ievo::UpdateSector(base, sectorBuffer, ShowProgress, error)) {
+			fclose(fp);
+			return ReportFlashError(error);
+		}
+	}
+
+	// Recheck all addresses after the last write, including sectors skipped above.
+	if (fseek(fp, 0, SEEK_SET) != 0) {
+		fclose(fp);
+		return FinishOperation("\nCannot rewind for verification.\n");
+	}
+	for (uint32_t base = 0; base < ievo::FlashSize; base += ievo::SectorSize(base)) {
+		ShowProgress(ievo::Phase::VerifyImage, base);
+		const size_t length = ievo::SectorSize(base);
+		if (fread(sectorBuffer, 1, length, fp) != length) {
+			fclose(fp);
+			return FinishOperation("\nVerification input read failed.\n");
+		}
+		if (!ievo::VerifySector(base, sectorBuffer, ievo::Phase::VerifyImage, error)) {
+			fclose(fp);
+			return ReportFlashError(error);
+		}
+	}
+	fclose(fp);
+	return FinishOperation("\nAll 8 MiB verified.\nPress any button to exit...");
+}
+
+static bool LoadBanner(const char* filename, u8* target, size_t size, bool& present) {
+	errno = 0;
+	FILE* fp = fopen(filename, "rb");
+	present = fp != nullptr;
+	if (!present) {
+		if (errno == ENOENT)
+			return true;
+		printf("\nCould not open %s\n", filename);
+		return false;
+	}
+
+	const bool ok = CheckFileSize(fp, size) && fread(target, 1, size, fp) == size;
+	fclose(fp);
+	if (!ok)
+		printf("\n%s needs %lX hex bytes.\n", filename, (unsigned long)size);
+	return ok;
+}
 
 int DoBannerWrite() {
-	printf("\nOpening banner file...\n");
-	
-	FILE* fp = fopen("banner.bin", "rb");
-	
-	if (fp == NULL){
-		consoleClear();
-		dopause("\nCould not open banner.bin!\n", true);
-		return 0;
-	}
-	
-	fseek(fp, 0, SEEK_END);
-    auto fileLength = ftell(fp);
-    fseek(fp, 0, SEEK_SET);
-	
-	if ((u64)fileLength != 0x10000) {
-		dopause("\nbanner.bin file size mismatch!\n", true);
-		return 0;
-	}
-	
-	printf("\nDoing Flash Init.\nPlease wait...\n");
-	
+	consoleClear();
+	bool haveTwl, haveNtr;
+	if (!LoadBanner("banner.bin", twlBanner, sizeof twlBanner, haveTwl) ||
+	    !LoadBanner("banner_ntr.bin", ntrBanner, sizeof ntrBanner, haveNtr))
+		return FinishOperation("\nNo flash changes were made.\n");
+
+	if (!haveTwl && !haveNtr)
+		return FinishOperation("\nNo banner files found.\n");
+
 	FlashEnable();
-	
-	consoleClear();
-		
-	// currentOffset = 0x177000; // Intended Banner Offset.
-	currentOffset = 0x170000; // Nearest 64K aligned offset (0x10000)
-	startOffset = currentOffset;
-	// endOffset = 0x17A000; // end of intended banner region write (0x23C0 for TWL banner size + extra to account for original loop setup to write in 0x400 increments)
-	endOffset = 0x180000; // end of 64K page for this region
-	
-	textProgressBuffer = "\nWriting address: 0x";
-	textBuffer = "\nPlease wait...\n\n";
-	ProgressTracker = currentOffset;
-	ProgressTextLast = true;
-	ProgressTextOnly = false;
-	UpdateProgressText = true;
-	
-	while(UpdateProgressText)swiWaitForVBlank();
-	
-	writeopen();
-	
-	flasherase(currentOffset); // Erases a 0x10000 sized area. Must be aligned to a valid address that is a multiple of 0x10000.
-	
-	for (currentOffset = startOffset; currentOffset < endOffset; currentOffset += 0x400) {
-		fread(readBuffer, 1, 0x400, fp);
-		writear(readBuffer, currentOffset, 0x400);
-		if (!UpdateProgressText) {
-			ProgressTracker = (unsigned int)currentOffset;
-			UpdateProgressText = true;
-		}
-	}
-	
-	writeclose();
-	fclose(fp);
-	
-	while(UpdateProgressText)swiWaitForVBlank();
-	
-	ProgressTextLast = false;
-	
-	FILE* fp_ntr = fopen("banner_ntr.bin", "rb");
-		
-	if (fp_ntr == NULL) {
-		dopause("\nDone!\nPress any button to exit...", false);
-		return DoShutDown();
-	}
-	
-	dopause("\nNTR Banner file Detected!\nPress any button to continue.", false);
-	
-	ProgressTextLast = true;
-	
-	
-	consoleClear();
-	
-	fseek(fp_ntr, 0, SEEK_END);
-    auto fileLength_ntr = ftell(fp_ntr);
-    fseek(fp_ntr, 0, SEEK_SET);
-	
-	if ((u64)fileLength_ntr != 0x10000) {
-		ProgressTextLast = false;
-		dopause("\nbanner_ntr.bin file size mismatch!\n", true);
-		return 0;
-	}
-		
-	currentOffset = 0x60000; // Nearest 64K aligned offset (0x10000)
-	startOffset = currentOffset;
-	endOffset = 0x70000; // end of 64K page for this region
-	
-	textProgressBuffer = "\nWriting address: ";
-	textBuffer = "\nPlease wait...\n\n";
-	ProgressTracker = currentOffset;
-	ProgressTextLast = true;
-	ProgressTextOnly = false;
-	UpdateProgressText = true;
-	while(UpdateProgressText)swiWaitForVBlank();
+	if (flashFault()->kind)
+		return ReportTransportError();
+	ievo::Mismatch error{};
+	if (haveTwl && !ievo::UpdateBanner(ievo::TwlBannerAddress, twlBanner, sizeof twlBanner,
+	                                  sectorBuffer, ShowProgress, error))
+		return ReportFlashError(error);
+	if (haveNtr && !ievo::UpdateBanner(ievo::NtrBannerAddress, ntrBanner, sizeof ntrBanner,
+	                                  sectorBuffer, ShowProgress, error))
+		return ReportFlashError(error);
 
-	writeopen();
-	
-	flasherase(currentOffset); // Erases a 0x10000 sized area. Must be aligned to a valid address that is a multiple of 0x10000.
-	
-	for (currentOffset = startOffset; currentOffset < endOffset; currentOffset += 0x400) {
-		fread(readBuffer, 1, 0x400, fp_ntr);
-		writear(readBuffer, currentOffset, 0x400);
-		if (!UpdateProgressText) {
-			ProgressTracker = (unsigned int)currentOffset;
-			UpdateProgressText = true;
-		}
-	}
-	
-	writeclose();
-	fclose(fp);
-	
-	while(UpdateProgressText)swiWaitForVBlank();
-	
-	ProgressTextLast = false;
-		
-	dopause("\nDone!\nPress any button to exit...", false);
-	return DoShutDown();
+	return FinishOperation("\nBanner changes verified.\nPress any button to exit...");
 }
-
 
 int DoDump() {
 	printf("\nDoing Flash Init.\nPlease wait...\n");
 		
 	FlashEnable();
+	if (flashFault()->kind)
+		return ReportTransportError();
 	
 	consoleClear();
 	
@@ -327,7 +282,14 @@ int DoDump() {
 		
 		for (j = i * 0x400; j < 0x400 + i * 0x400; j++) {
 			readar(readBuffer, j * 0x400, 0x400);
-			fwrite(readBuffer, 0x400, 1, fp);
+			if (flashFault()->kind) {
+				fclose(fp);
+				return ReportTransportError();
+			}
+			if (fwrite(readBuffer, 0x400, 1, fp) != 1) {
+				fclose(fp);
+				return FinishOperation("\nDump output write failed.\n");
+			}
 			if (j % 0x100 == 0)printf("#");
 		}
 	}
@@ -399,25 +361,6 @@ int MainMenu() {
 	return checkValue;
 }
 
-void vblankHandler (void) {
-	if (UpdateProgressText) {
-		if (TopSelected) {
-			consoleSelect(&bottomConsole);
-			TopSelected = false;
-		}
-		consoleClear();
-		if (!ProgressTextLast)printf(textBuffer);
-		if (!ProgressTextOnly) {
-			printf(textProgressBuffer);
-			iprintf("%08x \n", ProgressTracker);
-		}
-		if (ProgressTextLast)printf(textBuffer);
-		UpdateProgressText = false;
-	}
-}
-
-
-
 int main(int argc, char *argv[]) {
 	
     CustomConsoleInit();
@@ -444,8 +387,6 @@ int main(int argc, char *argv[]) {
 		dopause("\n\n\n\n\n\n\n\n\n\n\n       FAT INIT FAILED!", true);
         DoShutDown();
     }
-	
-	irqSet(IRQ_VBLANK, vblankHandler);
 	
 	if (dsiSDAvailable) { 
 		if(access("sd:/cycloFiles", F_OK) != 0)mkdir("sd:/cycloFiles", 0777); 
