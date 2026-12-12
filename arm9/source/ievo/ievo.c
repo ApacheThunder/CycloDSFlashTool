@@ -17,7 +17,11 @@ const FlashFault* flashFault(void) {
 	return &fault;
 }
 
-static u32 flashTicks(void) {
+u32 flashTicksPerSecond(void) {
+	return ClockHz;
+}
+
+u32 flashTicks(void) {
 	u16 high, low;
 	do {
 		high = TIMER_DATA(3);

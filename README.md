@@ -43,6 +43,16 @@ Use the `cycloFiles` directory on the SD volume selected by the tool.
   from the file before modifying that sector, skips unchanged sectors, and
   verifies the erase and the programmed data. A final pass compares all 8 MiB
   against the input.
+- **START** force-rewrites just `0x200000–0x20FFFF` from the same dump,
+  even if it already matches. It checks for all `FF` after erase and then
+  compares the programmed sector against the input. Use a known-good dump
+  from this cart. This does not erase or program any other sector.
+- **L** runs the same one-sector diagnostic at `0x2E0000–0x2EFFFF`.
+  On an erase readback mismatch, the tool polls the first bad byte without
+  erasing again. Once that byte reads `FF`, it scans the whole sector again.
+  All mismatches share one five-second readback deadline after the erase
+  command returns. If it times out, the tool shows additional samples at
+  3, 15, and 60 frames and stops without programming that sector.
 - **Y** accepts a raw 0x23C0-byte DSi (TWL) banner named `banner.bin`, a raw
   0x840-byte DS (NTR) banner named `banner_ntr.bin`, or both. These are banner
   payloads, not 64 KiB sector images. The tool uses the documented Cooking

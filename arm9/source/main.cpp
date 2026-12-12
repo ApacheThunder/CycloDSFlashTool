@@ -145,6 +145,11 @@ static int ReportTransportError() {
 	return FinishOperation("\nStopped. Data may be partial.\nPress any button to exit...");
 }
 
+static void WaitFrames(unsigned count) {
+	while (count--)
+		swiWaitForVBlank();
+}
+
 static int ReportFlashError(const ievo::Mismatch& error) {
 	if (flashFault()->kind)
 		return ReportTransportError();
@@ -152,6 +157,16 @@ static int ReportFlashError(const ievo::Mismatch& error) {
 	printf("\n%s failed\nAddress: %08lx\nExpected: %02x  Read: %02x\n",
 	       PhaseName(error.phase), (unsigned long)error.address,
 	       (unsigned int)error.expected, (unsigned int)error.actual);
+	if (error.phase == ievo::Phase::Erase) {
+		printf("\nErase verify timed out\nDelayed readback\n");
+		const auto probe = ievo::ProbeEraseMismatch(error.address, WaitFrames);
+		for (unsigned sample = 0; sample < probe.count; ++sample)
+			printf("+%2u frames  %02x\n", ievo::EraseProbeFrames[sample],
+			       (unsigned int)probe.bytes[sample]);
+		if (flashFault()->kind)
+			printf("Probe read timed out\n");
+		printf("\nNo program sent to sector.\n");
+	}
 	return FinishOperation("\nStopped. Data may be partial.\nPress any button to exit...");
 }
 
@@ -184,7 +199,7 @@ int DoRestore() {
 			printf("\nRestore input read failed.\n");
 			return FinishOperation("Stopped. Data may be partial.\n");
 		}
-		if (!ievo::UpdateSector(base, sectorBuffer, ShowProgress, error)) {
+		if (!ievo::UpdateSector(base, sectorBuffer, ShowProgress, WaitFrames, error)) {
 			fclose(fp);
 			return ReportFlashError(error);
 		}
@@ -209,6 +224,35 @@ int DoRestore() {
 	}
 	fclose(fp);
 	return FinishOperation("\nAll 8 MiB verified.\nPress any button to exit...");
+}
+
+int DoSectorTest(uint32_t base) {
+	const size_t length = ievo::SectorSize(base);
+	consoleClear();
+	FILE* fp = fopen("ievodump.bin", "rb");
+	if (!fp)
+		return FinishOperation("\nCould not open ievodump.bin!\n");
+
+	// Stage the complete known-good sector before issuing any cart commands.
+	const bool loaded = CheckFileSize(fp, ievo::FlashSize) &&
+	                    fseek(fp, base, SEEK_SET) == 0 &&
+	                    fread(sectorBuffer, 1, length, fp) == length;
+	fclose(fp);
+	if (!loaded)
+		return FinishOperation("\nNeed a readable 8 MiB dump.\nNo flash changes were made.\n");
+
+	FlashEnable();
+	if (flashFault()->kind)
+		return ReportTransportError();
+	ievo::Mismatch error{};
+	unsigned settlePolls;
+	if (!ievo::UpdateSector(base, sectorBuffer, ShowProgress, WaitFrames, error, true, &settlePolls))
+		return ReportFlashError(error);
+
+	consoleClear();
+	printf("\nSector test passed\n%08lx - %08lx\n\nErase verified (all FF)\nWrite verified (matches dump)\nErase readback retries: %u\n",
+	       (unsigned long)base, (unsigned long)(base + length - 1), settlePolls);
+	return FinishOperation("\nPress any button to exit...");
 }
 
 static bool LoadBanner(const char* filename, u8* target, size_t size, bool& present) {
@@ -244,10 +288,10 @@ int DoBannerWrite() {
 		return ReportTransportError();
 	ievo::Mismatch error{};
 	if (haveTwl && !ievo::UpdateBanner(ievo::TwlBannerAddress, twlBanner, sizeof twlBanner,
-	                                  sectorBuffer, ShowProgress, error))
+	                                  sectorBuffer, ShowProgress, WaitFrames, error))
 		return ReportFlashError(error);
 	if (haveNtr && !ievo::UpdateBanner(ievo::NtrBannerAddress, ntrBanner, sizeof ntrBanner,
-	                                  sectorBuffer, ShowProgress, error))
+	                                  sectorBuffer, ShowProgress, WaitFrames, error))
 		return ReportFlashError(error);
 
 	return FinishOperation("\nBanner changes verified.\nPress any button to exit...");
@@ -328,6 +372,7 @@ int MainMenu() {
 	printf("\nPress [A] dump iEvo flashrom\n");
 	printf("\nPress [Y] write custom banner\n");
 	printf("\nPress [SELECT] to do restore\n");
+	printf("\n[START] rewrite 0x200000 only\n[L] rewrite 0x2E0000 only\n");
 	if (dsiSDAvailable && !didCardInit)printf("\nPress [X] to do card init\n");
 	if (!dsiSDAvailable)printf("\n");
 	printf("\n\n\n\nPress [B] to exit\n");
@@ -349,13 +394,12 @@ int MainMenu() {
 										printf("\nPress [A] dump iEvo flashrom\n");
 										printf("\nPress [Y] write custom banner\n");
 										printf("\nPress [SELECT] to do restore\n");
+										printf("\n[START] rewrite 0x200000 only\n[L] rewrite 0x2E0000 only\n");
 										printf("\n\n\n\n\nPress [B] to exit\n");
 									}
 								} break;
-			/*case KEY_L: 		{ checkValue = 4; } break;
-			case KEY_LEFT: 		{ checkValue = 5; } break;
-			case KEY_RIGHT:		{ checkValue = 6; } break;
-			case KEY_START:		{ checkValue = 7; } break;*/
+			case KEY_START:	{ checkValue = 4; } break;
+			case KEY_L:		{ checkValue = 5; } break;
 		}
 	}
 	return checkValue;
@@ -406,6 +450,12 @@ int main(int argc, char *argv[]) {
 		} break;
 		case 3:	{ 
 			return DoRestore();
+		} break;
+		case 4:	{
+			return DoSectorTest(ievo::DiagnosticSector);
+		} break;
+		case 5:	{
+			return DoSectorTest(ievo::EraseProbeSector);
 		} break;
 	}
 	

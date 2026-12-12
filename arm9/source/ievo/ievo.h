@@ -33,6 +33,8 @@ typedef struct {
 } FlashFault;
 
 const FlashFault* flashFault(void);
+uint32_t flashTicks(void);
+uint32_t flashTicksPerSecond(void);
 void FlashEnable(void);
 
 void flasherase(uint32_t addr);

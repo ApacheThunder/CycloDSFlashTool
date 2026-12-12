@@ -5,6 +5,20 @@
 
 namespace ievo {
 
+EraseProbe ProbeEraseMismatch(uint32_t address, WaitFrames waitFrames) {
+	EraseProbe result{};
+	unsigned previous = 0;
+	for (const unsigned frame : EraseProbeFrames) {
+		waitFrames(frame - previous);
+		previous = frame;
+		const uint8_t got = readbyte(address);
+		if (flashFault()->kind)
+			break;
+		result.bytes[result.count++] = got;
+	}
+	return result;
+}
+
 bool VerifySector(uint32_t base, const uint8_t* expected, Phase phase, Mismatch& error) {
 	for (uint32_t i = 0; i < SectorSize(base); ++i) {
 		const uint8_t want = expected ? expected[i] : 0xff;
@@ -19,9 +33,43 @@ bool VerifySector(uint32_t base, const uint8_t* expected, Phase phase, Mismatch&
 	return true;
 }
 
-bool UpdateSector(uint32_t base, const uint8_t* expected, Progress progress, Mismatch& error) {
+static bool WaitForErasedSector(uint32_t base, WaitFrames waitFrames, Mismatch& error,
+                                unsigned* settlePolls) {
+	if (flashFault()->kind)
+		return false;
+
+	const uint32_t started = flashTicks();
+	const uint32_t timeout = 5u * flashTicksPerSecond();
+	while (!VerifySector(base, nullptr, Phase::Erase, error)) {
+		if (flashFault()->kind)
+			return false;
+
+		// Wait on the first byte that failed. Once it settles, scan the entire
+		// sector again. All mismatches share one deadline, with no re-erase.
+		do {
+			if (flashTicks() - started >= timeout)
+				return false;
+			waitFrames(3);
+			if (flashTicks() - started >= timeout)
+				return false;
+			if (settlePolls)
+				++*settlePolls;
+			const uint8_t got = readbyte(error.address);
+			if (flashFault()->kind)
+				return false;
+			error.actual = got;
+		} while (error.actual != 0xff);
+	}
+	return true;
+}
+
+bool UpdateSector(uint32_t base, const uint8_t* expected, Progress progress,
+                  WaitFrames waitFrames, Mismatch& error,
+                  bool forceRewrite, unsigned* settlePolls) {
+	if (settlePolls)
+		*settlePolls = 0;
 	Mismatch before;
-	if (VerifySector(base, expected, Phase::Verify, before))
+	if (!forceRewrite && VerifySector(base, expected, Phase::Verify, before))
 		return true;
 
 	if (flashFault()->kind)
@@ -30,7 +78,7 @@ bool UpdateSector(uint32_t base, const uint8_t* expected, Progress progress, Mis
 	progress(Phase::Erase, base);
 	// Standard erase belongs outside AMD-style unlock-bypass program mode.
 	flasherase(base);
-	if (!VerifySector(base, nullptr, Phase::Erase, error))
+	if (!WaitForErasedSector(base, waitFrames, error, settlePolls))
 		return false;
 
 	progress(Phase::Program, base);
@@ -50,14 +98,14 @@ bool UpdateSector(uint32_t base, const uint8_t* expected, Progress progress, Mis
 }
 
 bool UpdateBanner(uint32_t address, const uint8_t* banner, uint32_t size,
-                  uint8_t* workspace, Progress progress, Mismatch& error) {
+                  uint8_t* workspace, Progress progress, WaitFrames waitFrames, Mismatch& error) {
 	const uint32_t sectorSize = SectorSize(address);
 	const uint32_t base = address - address % sectorSize;
 	readar(workspace, base, sectorSize);
 	if (flashFault()->kind)
 		return false;
 	memcpy(workspace + (address - base), banner, size);
-	return UpdateSector(base, workspace, progress, error);
+	return UpdateSector(base, workspace, progress, waitFrames, error);
 }
 
 } // namespace ievo
