@@ -33,7 +33,7 @@ bool dsiSDAvailable = false;
 bool iEVOSDAvailable = false;
 int checkValue = -1;
 u8 readBuffer[0x400];
-u32 i, j, blocksRemaining, currentOffset, curBlockTableValue, a7BlockCount, a9BlockCount;
+u32 i, j, blocksRemaining, currentOffset, curBlockTableValue, a7BlockCount, a9BlockCount, t9BlockCount;
 
 
 // Main RAM, not DTCM or the stack.
@@ -44,13 +44,15 @@ static u8 twlBanner[ievo::TwlBannerSize];
 
 ALIGN(16) extern u32 arm7Table[0x200];
 ALIGN(16) extern u32 arm9Table[0x200];
+ALIGN(16) extern u32 twl9Table[0x200];
 
 #ifdef DEVBUILD
 	u32 currentBlock, armDataCRC, flashDataCRC;
-	static u32 arm7blocktable[0x800];
-	static u32 arm9blocktable[0x800];
-	static u8 blockBuffer[0x1000];
-	static u8 dumpFileBuffer[0x1000];
+	ALIGN(16) u32 arm7blocktable[0x800];
+	ALIGN(16) u32 arm9blocktable[0x800];
+	ALIGN(16) u32 twlblocktable[0x800];
+	ALIGN(16) u8 blockBuffer[0x1000];
+	ALIGN(16) u8 dumpFileBuffer[0x1000];
 #endif
 
 ALIGN(16) u8 armDataBuffer[0x1000];
@@ -200,9 +202,10 @@ void DoBlockTableGeneration() {
 	
 	FILE* arm7File = fopen("arm7.bin", "rb");
 	FILE* arm9File = fopen("arm9.bin", "rb");
-	FILE* dumpFile = fopen("ievotwlflash.bin", "rb");
+	FILE* twlFile = fopen("twl.bin", "rb");
+	FILE* dumpFile = fopen("ievodump_map.bin", "rb");
 	
-	if (arm7File == NULL || arm9File == NULL || dumpFile == NULL) {
+	if (arm7File == NULL || arm9File == NULL || twlFile == NULL|| dumpFile == NULL) {
 		dopause("\nNeeded files are missing!\n", false);
 		return;
 	}
@@ -212,84 +215,89 @@ void DoBlockTableGeneration() {
     fseek(dumpFile, 0, SEEK_SET);
 	
 	
-	if ((u64)fileLength != 0x691000) {
-		dopause("\nievotwlflash size mismatch!\n", false);
+	if ((u64)fileLength != 0x800000) {
+		dopause("\nievodump_map.bin size mismatch!\n", false);
 		return;
 	}
 	
 	for (currentOffset = 0; currentOffset < 0x800; currentOffset++)arm7blocktable[currentOffset] = 0xFFFFFFFF;
 	for (currentOffset = 0; currentOffset < 0x800; currentOffset++)arm9blocktable[currentOffset] = 0xFFFFFFFF;
+	for (currentOffset = 0; currentOffset < 0x800; currentOffset++)twlblocktable[currentOffset] = 0xFFFFFFFF;
 	for (currentOffset = 0; currentOffset < 0x1000; currentOffset++)blockBuffer[currentOffset] = 0;
 	for (currentOffset = 0; currentOffset < 0x1000; currentOffset++)armDataBuffer[currentOffset] = 0;
 	
-	textProgressBuffer = "\nBuilding ARM7 Table: ";
-	textBuffer = "\nPlease wait...\n\n";
-	ProgressTracker = currentOffset;
-	ProgressTextLast = true;
-	ProgressTextOnly = false;
-	UpdateProgressText = true;
-	ProgressTracker = 0;
 	currentBlock = 0;
 	u32 a7BlockCount = 0;
 	u32 a9BlockCount = 0;
-	while(UpdateProgressText)swiWaitForVBlank();
+	u32 t9BlockCount = 0;
 
 	for (u32 a7 = 0; a7 < 0x02A000; a7 += 0x1000) {
+		consoleClear();
+		iprintf("\nBuilding ARM7 Table: 0x%08x", (unsigned int)a7);
+		printf("\nPlease wait...\n\n");
 		fread(armDataBuffer, 1, 0x1000, arm7File);
 		armDataCRC = crc32((const char*)armDataBuffer, 0x1000);
-		fseek(dumpFile, 0, SEEK_SET); // read file again starting at 0
-		for (currentOffset = 0; currentOffset < 0x691000; currentOffset += 0x1000) {
+		fseek(dumpFile, 0x16F000, SEEK_SET); // read file again starting at 0x16F000
+		for (currentOffset = 0x16F000; currentOffset < 0x800000; currentOffset += 0x1000) {
 			fread(dumpFileBuffer, 1, 0x1000, dumpFile);
 			flashDataCRC = crc32((const char*)dumpFileBuffer, 0x1000);
 			if (flashDataCRC == armDataCRC) {
-				arm7blocktable[currentBlock] = (currentOffset + 0x16F000);
+				arm7blocktable[currentBlock] = currentOffset;
 				currentBlock++;
 				break;
 			}
 		}
-		if (!UpdateProgressText) {
-			ProgressTracker = (unsigned int)a7;
-			UpdateProgressText = true;
-		}
-		if (currentBlock > 0x695)break;
+		if (currentBlock > 0x800)break;
 	}
 	
+	fclose(arm7File);
 	a7BlockCount = currentBlock;
-	
-	
-	textProgressBuffer = "\nBuilding ARM9 Table: ";
-	textBuffer = "\nPlease wait...\n\n";
-	ProgressTracker = currentOffset;
-	UpdateProgressText = true;
-	ProgressTracker = 0;
 	currentBlock = 0;
-	while(UpdateProgressText)swiWaitForVBlank();
-	
 	
 	for (u32 a9 = 0; a9 < 0x170000; a9 += 0x1000) {
+		consoleClear();
+		iprintf("\nBuilding ARM9 Table: 0x%08x", (unsigned int)a9);
+		printf("\nPlease wait...\n\n");
 		fread(armDataBuffer, 1, 0x1000, arm9File);
 		armDataCRC = crc32((const char*)armDataBuffer, 0x1000);
-		fseek(dumpFile, 0, SEEK_SET); // read file again starting at 0
-		for (currentOffset = 0; currentOffset < 0x691000; currentOffset += 0x1000) {
+		fseek(dumpFile, 0x16F000, SEEK_SET); // read file again starting at 0x16F000
+		for (currentOffset = 0x16F000; currentOffset < 0x800000; currentOffset += 0x1000) {
 			fread(dumpFileBuffer, 1, 0x1000, dumpFile);
 			flashDataCRC = crc32((const char*)dumpFileBuffer, 0x1000);
 			if (flashDataCRC == armDataCRC) {
-				arm9blocktable[currentBlock] = (currentOffset + 0x16F000);
+				arm9blocktable[currentBlock] = currentOffset;
 				currentBlock++;
 				break;
 			}
 		}
-		if (!UpdateProgressText) {
-			ProgressTracker = (unsigned int)a9;
-			UpdateProgressText = true;
-		}
-		if (currentBlock > 0x695)break;
+		if (currentBlock > 0x800)break;
 	}
 	
-	a9BlockCount = currentBlock;
-		
-	fclose(arm7File);
 	fclose(arm9File);
+	a9BlockCount = currentBlock;
+	currentBlock = 0;
+	
+	
+	for (u32 t9 = 0; t9 < 0x4000; t9 += 0x1000) {
+		fread(armDataBuffer, 1, 0x1000, twlFile);
+		armDataCRC = crc32((const char*)armDataBuffer, 0x1000);
+		fseek(dumpFile, 0x16F000, SEEK_SET); // read file again starting at 0x16F000
+		for (currentOffset = 0x16F000; currentOffset < 0x800000; currentOffset += 0x1000) {
+			fread(dumpFileBuffer, 1, 0x1000, dumpFile);
+			flashDataCRC = crc32((const char*)dumpFileBuffer, 0x1000);
+			if (flashDataCRC == armDataCRC) {
+				twlblocktable[currentBlock] = currentOffset;
+				currentBlock++;
+				break;
+			}
+		}
+		if (currentBlock > 0x800)break;
+	}
+		
+	t9BlockCount = currentBlock;
+	currentBlock = 0;
+
+	fclose(twlFile);
 	fclose(dumpFile);
 	
 	FILE* arm7TableFile = fopen("arm7Table.bin", "wb");
@@ -315,6 +323,18 @@ void DoBlockTableGeneration() {
 	
 	fwrite(arm9blocktable, 0x800, 1, arm9TableFile);
 	fclose(arm9TableFile);
+		
+	FILE* twlTableFile = fopen("twl9Table.bin", "wb");
+	
+	if (twlTableFile == NULL) {
+		dopause("\nFailed to create twlTable file!\n", false);
+		currentOffset = 0;
+		currentBlock = 0;
+		return;
+	}
+	
+	fwrite(twlblocktable, 0x800, 1, arm9TableFile);
+	fclose(twlTableFile);
 	
 	currentOffset = 0;
 	currentBlock = 0;
@@ -322,6 +342,7 @@ void DoBlockTableGeneration() {
 	printf("\nFinished!");
 	printf("\nARM7 Blocks Found: %d", (int)a7BlockCount);
 	printf("\nARM9 Blocks Found: %d", (int)a9BlockCount);
+	printf("\nTWL9 Blocks Found: %d", (int)t9BlockCount);
 	dopause("\n\n\n\nPress any button to exit...\n", false);
 }
 #endif
@@ -376,6 +397,10 @@ void DoBinaryInjection() {
 	FILE* arm7File = fopen("arm7.bin", "rb");
 	FILE* arm9File = fopen("arm9.bin", "rb");
 	
+	if (arm7File == NULL || arm9File == NULL) {
+		dopause("\nNeeded files are missing!\n", false);
+		return;
+	}
 
 	fseek(arm7File, 0, SEEK_END);
     auto fileLengthArm7File = ftell(arm7File);
@@ -386,12 +411,8 @@ void DoBinaryInjection() {
     fseek(arm9File, 0, SEEK_SET);
     
 	
-	if (arm7File == NULL || arm9File == NULL) {
-		dopause("\nNeeded files are missing!\n", false);
-		return;
-	}
 	
-	if ((u64)fileLengthArm7File != 0x02A000 || (u64)fileLengthArm9File != 0x098000) {
+	if ((u64)fileLengthArm7File != 0x02A000 || (u64)fileLengthArm9File != 0x16B000) {
 		fclose(arm7File);
 		fclose(arm9File);
 		dopause("\nARM File Size Mismatch!\n", false);
@@ -404,6 +425,8 @@ void DoBinaryInjection() {
 	for (u32 b7 = 0; b7 < 0x2A; b7++) {
 		curBlockTableValue = arm7BlockTable[b7];
 		if (curBlockTableValue == 0xFFFFFFFF) {
+			consoleClear();
+			iprintf("\nInjecting ARM7: 0x%08x", (unsigned int)curBlockTableValue);
 			dopause("\nRan out of available blocks!\n", false);
 			break;
 		}
@@ -441,9 +464,11 @@ void DoBinaryInjection() {
 	fclose(arm7File);
 	fseek(dumpFile, 0, SEEK_SET);
 	
-	for (u32 b9 = 0; b9 < 0x98; b9++) {
+	for (u32 b9 = 0; b9 < 0x16B; b9++) {
 		curBlockTableValue = arm9BlockTable[b9];
 		if (curBlockTableValue == 0xFFFFFFFF) {
+			consoleClear();
+			iprintf("\nInjecting ARM9: 0x%08x", (unsigned int)curBlockTableValue);
 			dopause("\nRan out of available blocks!\n", false);
 			break;
 		}
@@ -461,14 +486,12 @@ void DoBinaryInjection() {
 		fread(armDataBuffer, 1, 0x1000, arm9File);
 		
 		if (fseek(dumpFile, curBlockTableValue, SEEK_SET) != 0) {
-			fclose(arm7File);
 			fclose(arm9File);
 			fclose(dumpFile);
 			dopause("\nfseek failed in ievodump file!\n", true);
 			return;
 		}
 		if (fwrite(armDataBuffer, 0x1000, 1, dumpFile) != 1) {
-			fclose(arm7File);
 			fclose(arm9File);
 			fclose(dumpFile);
 			dopause("\nWrite failed in ievodump file!\n", true);
@@ -478,6 +501,65 @@ void DoBinaryInjection() {
 	}
 	
 	fclose(arm9File);
+	fseek(dumpFile, 0, SEEK_SET);
+	
+	
+	FILE* twl9File = fopen("twl9.bin", "rb");
+	
+	if (twl9File == NULL) {
+		fclose(dumpFile);
+		dopause("\ntwl9.bin is missing!\n", false);
+		return;
+	}
+
+	fseek(twl9File, 0, SEEK_END);
+    auto fileLengthTwl9File = ftell(twl9File);
+    fseek(twl9File, 0, SEEK_SET);
+	
+	if ((u64)fileLengthTwl9File != 0x4000) {
+		fclose(twl9File);
+		fclose(dumpFile);
+		dopause("\ntwl9.bin File Size Mismatch!\n", false);
+		return;
+	}
+		
+	for (u32 t9 = 0; t9 < 0x4; t9++) {
+		curBlockTableValue = twl9BlockTable[t9];
+		if (curBlockTableValue == 0xFFFFFFFF) {
+			consoleClear();
+			iprintf("\nInjecting TWL9: 0x%08x", (unsigned int)curBlockTableValue);
+			dopause("\nRan out of available blocks!\n", false);
+			break;
+		}
+		if (curBlockTableValue > 0x7FF000 || curBlockTableValue < 0x16F000) {
+			consoleClear();
+			iprintf("\nInjecting TWL9: 0x%08x", (unsigned int)curBlockTableValue);
+			dopause("\n\nRequested Address out of range!\n", false);
+			break;
+		}
+
+		consoleClear();
+		iprintf("\nInjecting TWL9: 0x%08x", (unsigned int)curBlockTableValue);
+		printf("\nPlease wait...\n\n");
+		
+		fread(armDataBuffer, 1, 0x1000, twl9File);
+		
+		if (fseek(dumpFile, curBlockTableValue, SEEK_SET) != 0) {
+			fclose(twl9File);
+			fclose(dumpFile);
+			dopause("\nfseek failed in ievodump file!\n", true);
+			return;
+		}
+		if (fwrite(armDataBuffer, 0x1000, 1, dumpFile) != 1) {
+			fclose(twl9File);
+			fclose(dumpFile);
+			dopause("\nWrite failed in ievodump file!\n", true);
+			return;
+		}
+		t9BlockCount++;
+	}
+	
+	fclose(twl9File);
 	fclose(dumpFile);
 	
 	currentOffset = 0;
@@ -486,6 +568,7 @@ void DoBinaryInjection() {
 	printf("\nHeader Blocks Written: %d", 1);
 	printf("\nARM7 Blocks Written: %d", (int)a7BlockCount);
 	printf("\nARM9 Blocks Written: %d", (int)a9BlockCount);
+	printf("\nTWL9 Blocks Written: %d", (int)t9BlockCount);
 	dopause("\n\n\n\nPress any button to exit...\n", false);
 }
 

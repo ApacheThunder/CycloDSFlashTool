@@ -31,7 +31,20 @@ Research into what is stored on flashrom thus far:
 
 * 0x16B000 : Stored copy of Cooking Coach rom. Note that unlike the Mech Assault rom, this one is only stored once.
 
+* 0x16F000 : First Block of Arm9 Binary. The rest of the block locations has been documented via the blocktables found in arm9\binaries
+
+* 0x170000 : First block of modcrypt region found at rom offset0x07583000 (also contains arm9i binary). Note if header is modified to have modcrypt/twl9i binary at a different offset, this block will show up at that offset in a rom dump.
+* 0x172000 : Second block of modcrypt region. (each block is 0x1000 in size)
+* 0x174000 : Third block of modcrypt region.
+* 0x176000 : Fourth block of modcrypt region. More blocks may be assigned to this rom region however they have not been mapped out.
+
 * 0x177000 : Banner for Cooking Coach Rom (0x23C0 in size as expected).
+
+* 0x2E2000 : First block of Arm7 binary. The rest of the block locations have been documented via the blocktables in arm9/binaries.
+
+* Data beyond 0x030B000 is assumed to contain the unused 0xFF data, arm overlays, and nitrofs data for Cooking Coach rom. However I will not be attempting to map out where all that is.
+
+
 
 ## Flash restore and custom banners
 
