@@ -14,7 +14,6 @@
 #include "common/dldi_tools.h"
 #include "common/dldi_binaries.h"
 #include "common/read_card.h"
-
 #include "blocktables.h"
 
 #ifdef DEVBUILD
@@ -54,7 +53,7 @@ ALIGN(16) extern u32 arm9Table[0x200];
 	static u8 dumpFileBuffer[0x1000];
 #endif
 
-static u8 armDataBuffer[0x1000];
+ALIGN(16) u8 armDataBuffer[0x1000];
 
 
 void CustomConsoleInit() {
@@ -330,48 +329,35 @@ void DoBlockTableGeneration() {
 void DoBinaryInjection() {
 	
 	FILE* headerFile = fopen("header.bin", "rb");
-	FILE* arm7File = fopen("arm7.bin", "rb");
-	FILE* arm9File = fopen("arm9.bin", "rb");
 	FILE* dumpFile = fopen("ievodump_new.bin", "rb+");
-	
-	if (headerFile == NULL || arm7File == NULL || arm9File == NULL || dumpFile == NULL) {
+		
+	if (headerFile == NULL || dumpFile == NULL) {
 		dopause("\nNeeded files are missing!\n", false);
 		return;
 	}
 	
 	fseek(headerFile, 0, SEEK_END);
-	fseek(arm7File, 0, SEEK_END);
-	fseek(arm9File, 0, SEEK_END);
-	fseek(dumpFile, 0, SEEK_END);
-    auto fileLengthHeaderFile = ftell(headerFile);
-    auto fileLengthArm7File = ftell(arm7File);
-    auto fileLengthArm9File = ftell(arm9File);
-    auto fileLengthDumpFile = ftell(dumpFile);
+	auto fileLengthHeaderFile = ftell(headerFile);
     fseek(headerFile, 0, SEEK_SET);
-    fseek(arm7File, 0, SEEK_SET);
-    fseek(arm9File, 0, SEEK_SET);
-    fseek(dumpFile, 0, SEEK_SET);
 	
+	fseek(dumpFile, 0, SEEK_END);
+	auto fileLengthDumpFile = ftell(dumpFile);
+	fseek(dumpFile, 0, SEEK_SET);
 	
-	
-	if ((u64)fileLengthHeaderFile != 0x1000 || (u64)fileLengthArm7File != 0x2A000 || (u64)fileLengthArm9File != 0x127000 || (u64)fileLengthDumpFile != 0x800000) {
+	if ((u64)fileLengthHeaderFile != 0x1000 || (u64)fileLengthDumpFile != 0x800000) {
+		fclose(headerFile);
+		fclose(dumpFile);
 		dopause("\nFile Size Mismatch!\n", false);
 		return;
 	}
 
-	a7BlockCount = 0;
-	a9BlockCount = 0;
-		
 	consoleClear();
 	iprintf("\nInjecting Header: 0x%08x", (unsigned int)0x16B000);
-	
-	
+		
 	fread(armDataBuffer, 1, 0x1000, headerFile);
 	
 	if (fseek(dumpFile, 0x16B000, SEEK_SET) != 0) {
 		fclose(headerFile);
-		fclose(arm7File);
-		fclose(arm9File);
 		fclose(dumpFile);
 		dopause("\nfseek failed in ievodump file!\n", true);
 		return;
@@ -379,14 +365,41 @@ void DoBinaryInjection() {
 	
 	if (fwrite(armDataBuffer, 0x1000, 1, dumpFile) != 1) {
 		fclose(headerFile);
-		fclose(arm7File);
-		fclose(arm9File);
 		fclose(dumpFile);
 		dopause("\nWrite failed in ievodump file!\n", true);
 		return;
 	}
 	
 	fclose(headerFile);
+
+	
+	FILE* arm7File = fopen("arm7.bin", "rb");
+	FILE* arm9File = fopen("arm9.bin", "rb");
+	
+
+	fseek(arm7File, 0, SEEK_END);
+    auto fileLengthArm7File = ftell(arm7File);
+    fseek(arm7File, 0, SEEK_SET);
+	
+	fseek(arm9File, 0, SEEK_END);
+    auto fileLengthArm9File = ftell(arm9File);
+    fseek(arm9File, 0, SEEK_SET);
+    
+	
+	if (arm7File == NULL || arm9File == NULL) {
+		dopause("\nNeeded files are missing!\n", false);
+		return;
+	}
+	
+	if ((u64)fileLengthArm7File != 0x02A000 || (u64)fileLengthArm9File != 0x098000) {
+		fclose(arm7File);
+		fclose(arm9File);
+		dopause("\nARM File Size Mismatch!\n", false);
+		return;
+	}
+	
+	a7BlockCount = 0;
+	a9BlockCount = 0;
 	
 	for (u32 b7 = 0; b7 < 0x2A; b7++) {
 		curBlockTableValue = arm7BlockTable[b7];
@@ -428,7 +441,7 @@ void DoBinaryInjection() {
 	fclose(arm7File);
 	fseek(dumpFile, 0, SEEK_SET);
 	
-	for (u32 b9 = 0; b9 < 0x127; b9++) {
+	for (u32 b9 = 0; b9 < 0x98; b9++) {
 		curBlockTableValue = arm9BlockTable[b9];
 		if (curBlockTableValue == 0xFFFFFFFF) {
 			dopause("\nRan out of available blocks!\n", false);
@@ -469,7 +482,8 @@ void DoBinaryInjection() {
 	
 	currentOffset = 0;
 	
-	printf("\nFinished!\n");
+	printf("\nFinished!\n\n");	
+	printf("\nHeader Blocks Written: %d", 1);
 	printf("\nARM7 Blocks Written: %d", (int)a7BlockCount);
 	printf("\nARM9 Blocks Written: %d", (int)a9BlockCount);
 	dopause("\n\n\n\nPress any button to exit...\n", false);
