@@ -347,12 +347,14 @@ void DoBinaryInjection() {
     auto fileLengthArm7File = ftell(arm7File);
     auto fileLengthArm9File = ftell(arm9File);
     auto fileLengthDumpFile = ftell(dumpFile);
+    fseek(headerFile, 0, SEEK_SET);
     fseek(arm7File, 0, SEEK_SET);
     fseek(arm9File, 0, SEEK_SET);
     fseek(dumpFile, 0, SEEK_SET);
 	
 	
-	if (((u64)fileLengthHeaderFile != 0x1000 && (u64)fileLengthHeaderFile != 0x200) || (u64)fileLengthArm7File != 0x2A000 || (u64)fileLengthArm9File != 0x127000 || (u64)fileLengthDumpFile != 0x800000) {
+	
+	if ((u64)fileLengthHeaderFile != 0x1000 || (u64)fileLengthArm7File != 0x2A000 || (u64)fileLengthArm9File != 0x127000 || (u64)fileLengthDumpFile != 0x800000) {
 		dopause("\nFile Size Mismatch!\n", false);
 		return;
 	}
@@ -363,10 +365,11 @@ void DoBinaryInjection() {
 	consoleClear();
 	iprintf("\nInjecting Header: 0x%08x", (unsigned int)0x16B000);
 	
-	fread(armDataBuffer, 1, (u64)fileLengthHeaderFile, headerFile);
-	fclose(headerFile);
+	
+	fread(armDataBuffer, 1, 0x1000, headerFile);
 	
 	if (fseek(dumpFile, 0x16B000, SEEK_SET) != 0) {
+		fclose(headerFile);
 		fclose(arm7File);
 		fclose(arm9File);
 		fclose(dumpFile);
@@ -374,13 +377,16 @@ void DoBinaryInjection() {
 		return;
 	}
 	
-	if (fwrite(armDataBuffer, (u64)fileLengthHeaderFile, 1, dumpFile) != 1) {
+	if (fwrite(armDataBuffer, 0x1000, 1, dumpFile) != 1) {
+		fclose(headerFile);
 		fclose(arm7File);
 		fclose(arm9File);
 		fclose(dumpFile);
 		dopause("\nWrite failed in ievodump file!\n", true);
 		return;
 	}
+	
+	fclose(headerFile);
 	
 	for (u32 b7 = 0; b7 < 0x2A; b7++) {
 		curBlockTableValue = arm7BlockTable[b7];
